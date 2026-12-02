@@ -43,8 +43,11 @@ const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foun
 const shopNames = loadModule(readFileSync(join(__dirname, '../js/shop-names.js'), 'utf8'), {
   imports: { './shop-geodata.js': { SHOPS: [] } }
 });
+const family = loadModule(readFileSync(join(__dirname, '../js/building-family.js'), 'utf8'), {
+  imports: { './random.js': loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8')) }
+});
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
+  imports: { './building-family.js': family, './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
@@ -82,11 +85,11 @@ test('arbitrary wall angles preserve dimensions, outward normals and facade attr
     close(attrs.position.array[(i + 2) * 3 + 1], 60.22);
     assert.ok(n[0] * (a[0] - cx) + n[2] * (a[2] - cz) > 0, 'wall normal faces outside');
     const axis = Math.abs(n[0]) >= Math.abs(n[2]) ? 2 : 0;
-    const u0 = attrs.facadeWall.array[i * 3], u1 = attrs.facadeWall.array[(i + 1) * 3];
+    const u0 = attrs.facadeWall.array[i * 4], u1 = attrs.facadeWall.array[(i + 1) * 4];
     assert.ok((b[axis] - a[axis]) * (u1 - u0) > 0, 'window U follows the interior-map tangent');
     for (let j = i; j < i + 4; j++) {
       [10, 60, 60, 123.7].forEach((v, k) => close(attrs.box.array[j * 4 + k], v));
-      close(attrs.facadeWall.array[j * 3 + 1], j < i + 2 ? 60.42 : 0);
+      close(attrs.facadeWall.array[j * 4 + 1], j < i + 2 ? 60.42 : 0);
     }
   }
   assert.equal(mesh.geometry.index.length, 30, 'eight wall triangles and two roof triangles share one mesh');
@@ -102,7 +105,7 @@ test('courtyard walls face the hole and pass the hole to roof triangulation', ()
     const x = attrs.position.array[i * 3], z = attrs.position.array[i * 3 + 2];
     const nx = attrs.normal.array[i * 3], nz = attrs.normal.array[i * 3 + 2];
     assert.ok(nx * (5 - x) + nz * (5 - z) > 0, 'courtyard wall normal faces the void');
-    assert.equal(attrs.facadeWall.array[i * 3 + 2], 2);
+    assert.equal(attrs.facadeWall.array[i * 4 + 2], 2);
   }
   assert.ok(signedArea(triangulations[0].outer) < 0);
   assert.ok(signedArea(triangulations[0].holes[0]) > 0);
@@ -133,7 +136,7 @@ const reserve = b => {
     x0: Math.min(...points.map(p => p.x)), x1: Math.max(...points.map(p => p.x)),
     z0: Math.min(...points.map(p => p.z)), z1: Math.max(...points.map(p => p.z)) };
 };
-const wallKinds = mesh => Array.from({ length: 4 }, (_, i) => mesh.geometry.attributes.facadeWall.array[i * 12 + 2]);
+const wallKinds = mesh => Array.from({ length: 4 }, (_, i) => mesh.geometry.attributes.facadeWall.array[i * 16 + 2]);
 
 test('non-retail fronts keep their own treatment without changing courtyards or party walls', () => {
   const b = record(square(), { polygons: [{ outer: square(), holes: [[p(3, 3), p(7, 3), p(7, 7), p(3, 7)]] }] });
@@ -141,8 +144,8 @@ test('non-retail fronts keep their own treatment without changing courtyards or 
   const retail = build([b], neighbours).children[0].geometry;
   const residential = build([{ ...b, storefronts: false }], neighbours).children[0].geometry;
   for (let i = 0; i < 32; i++) {
-    const kind = retail.attributes.facadeWall.array[i * 3 + 2];
-    assert.equal(residential.attributes.facadeWall.array[i * 3 + 2], kind === 0 ? 1 : kind);
+    const kind = retail.attributes.facadeWall.array[i * 4 + 2];
+    assert.equal(residential.attributes.facadeWall.array[i * 4 + 2], kind === 0 ? 1 : kind);
   }
   assert.deepEqual(residential.attributes.position.array, retail.attributes.position.array);
   assert.deepEqual(residential.index, retail.index);
@@ -158,7 +161,7 @@ test('adjoining masonry walls are blank above lower roofs without adding triangl
     assert.equal(wallKinds(mesh).filter(k => k === 3).length, 1);
     assert.equal(wallKinds(mesh).filter(k => k === 0).length, 3);
     const attrs = mesh.geometry.attributes;
-    for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === 3) close(attrs.box.array[i * 4 + 2], 48);
+    for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 4 + 2] === 3) close(attrs.box.array[i * 4 + 2], 48);
     assert.equal(mesh.geometry.index.length, 30);
   }
 });
@@ -181,12 +184,12 @@ test('party-wall sign clearance uses the tallest neighbor and leaves courtyard w
   const court = record([p(3, 3), p(7, 3), p(7, 7), p(3, 7)], { height: 10 });
   const attrs = build([b], () => [reserve(low), reserve(high), reserve(court)]).children[0].geometry.attributes;
   let blankVertices = 0;
-  for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === 3) {
+  for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 4 + 2] === 3) {
     close(attrs.box.array[i * 4 + 2], 36);
     blankVertices++;
   }
   assert.equal(blankVertices, 4);
-  for (let i = 16; i < 32; i++) assert.equal(attrs.facadeWall.array[i * 3 + 2], 2);
+  for (let i = 16; i < 32; i++) assert.equal(attrs.facadeWall.array[i * 4 + 2], 2);
 });
 
 test('shop walls draw their ground floor with the storefront material, read left to right from the street', () => {
@@ -213,8 +216,8 @@ test('shop walls draw their ground floor with the storefront material, read left
   const faces = [];
   for (let i = 0; i < 4 * 8; i += 4) {
     const bottom = facade.position.array[i * 3 + 1];
-    faces.push({ kind: facade.facadeWall.array[i * 3 + 2], bottom });
-    const reach = facade.facadeWall.array[i * 3 + 1];
+    faces.push({ kind: facade.facadeWall.array[i * 4 + 2], bottom });
+    const reach = facade.facadeWall.array[i * 4 + 1];
     close(reach, reach < 1 ? 0.42 : 60.22 - bottom);
   }
   assert.equal(faces.filter(f => f.kind === 0 && Math.abs(f.bottom - 3.8) < 1e-5).length, 3, 'shop walls start above their storefronts');
@@ -287,4 +290,31 @@ test('a shop with a real name carries that name on its quad and on its awning', 
     const wantsName = b.shopNames.has(a.shop);
     assert.equal(a.namePick === named, wantsName);
   }
+});
+
+function pitchedRecord(kind) {
+  const outer = [p(0, 0), p(20, 0), p(20, 8), p(0, 8)];
+  const roof = { kind, ordered: outer, rise: 1.6,
+    ridge: kind === 'hip' ? [p(4, 4), p(16, 4)] : [p(0, 4), p(20, 4)] };
+  return record(outer, { height: 9, storefronts: false, roof });
+}
+
+const verticesWhere = (attrs, test) => Array.from({ length: attrs.position.array.length / 3 }, (_, i) => i).filter((i) => test(i));
+
+test('pitched roofs rise to their ridge on upward facing planes and replace the flat top', () => {
+  for (const [kind, roofVertices, gableVertices] of [['hip', 18, 0], ['gable', 12, 6]]) {
+    const attrs = build([pitchedRecord(kind)]).children[0].geometry.attributes;
+    assert.equal(triangulations.length, 0, 'no flat roof is triangulated');
+    assert.equal(attrs.position.array.length / 3, 16 + gableVertices + roofVertices);
+    const slopes = verticesWhere(attrs, (i) => attrs.normal.array[i * 3 + 1] > 0.85);
+    assert.equal(slopes.length, roofVertices);
+    close(Math.max(...slopes.map((i) => attrs.position.array[i * 3 + 1])), 9.22 + 1.6);
+  }
+});
+
+test('gable ends are walls that keep the facade attributes of the wall below', () => {
+  const attrs = build([pitchedRecord('gable')]).children[0].geometry.attributes;
+  const apexes = verticesWhere(attrs, (i) => attrs.position.array[i * 3 + 1] > 10 && Math.abs(attrs.normal.array[i * 3 + 1]) < 1e-6);
+  assert.equal(apexes.length, 2);
+  for (const i of apexes) close(attrs.facadeWall.array[i * 4 + 1], -1.6);
 });

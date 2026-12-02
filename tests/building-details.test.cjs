@@ -9,12 +9,15 @@ const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foun
 const shopNames = loadModule(readFileSync(join(__dirname, '../js/shop-names.js'), 'utf8'), {
   imports: { './shop-geodata.js': { SHOPS: [] } }
 });
+const family = loadModule(readFileSync(join(__dirname, '../js/building-family.js'), 'utf8'), {
+  imports: { './random.js': loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8')) }
+});
 const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
+  imports: { './building-family.js': family, './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
-const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, storefronts: true, polygons: [{ outer, holes }] });
+const building = (outer, holes = [], family = 0) => ({ cx: 20, cz: 20, height: 24, family, storefronts: true, polygons: [{ outer, holes }] });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
   const result = { cornices: [], chimneys: [], awnings: [] };

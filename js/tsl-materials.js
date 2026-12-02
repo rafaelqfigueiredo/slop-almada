@@ -506,17 +506,27 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
   let paintWall = vec3(0.9, 0.87, 0.8);
   let paintAccent = vec3(0.9, 0.87, 0.8);
   let paintStyle = vec4(0.0);
+  let facadeBase = float(0.0);
+  let family = float(-1.0);
+  let detail = float(0.0);
 
   if (boxLocal) {
     const box = attribute('box', 'vec4'); // width, height, depth (exposed height for footprints), seed + tone
     // Merged footprints carry normalized distance along each wall, metres below its top, and its WALL_KINDS treatment.
-    const wall = footprintLocal ? attribute('facadeWall', 'vec3') : null;
+    const wall = footprintLocal ? attribute('facadeWall', 'vec4') : null;
     const wallWidth = footprintLocal ? box.x : mix(box.x, box.z, alongZ);
     if (footprintLocal) {
       kind = wall.z;
+      facadeBase = wall.w;
       paintWall = attribute('paintWall', 'vec3');
       paintAccent = attribute('paintAccent', 'vec3');
       paintStyle = attribute('paintStyle', 'vec4');
+      const look = attribute('paintLook', 'vec4');
+      family = floor(look.x.add(0.5));
+      detail = floor(look.w.add(0.5));
+      floorHeight = look.y;
+      windowWidth = look.z;
+      bayWidth = look.z;
     }
     // The seed's fraction (0.1..0.9, never near an integer so floor() is stable on inexact varyings) is the tone
     tone = fract(box.w).sub(0.1).div(0.8);
@@ -547,7 +557,7 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
     uCoord = gridU.mul(bayWidth);
   }
 
-  const vCoord = footprintLocal ? positionWorld.y.sub(attribute('baseY', 'float')) : positionWorld.y;
+  const vCoord = footprintLocal ? positionWorld.y.sub(facadeBase) : positionWorld.y;
   const gridV = vCoord.div(floorHeight);
   const cellId = vec2(floor(gridU), floor(gridV));
   const cellUV = vec2(fract(gridU), fract(gridV));
@@ -572,14 +582,14 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
     // Surveyed walls start at the sidewalk; only stacked boxes need a bottom cutoff.
     const whole = footprintLocal ? belowTop : step(top.sub(wallH).sub(0.05), floorBase).mul(belowTop);
     partial = float(1.0).sub(whole).mul(wall);
-    coping = float(1.0).sub(step(0.32, fromTop)).mul(wall);
+    coping = float(1.0).sub(step(0.32, fromTop)).mul(step(-0.05, fromTop)).mul(wall);
   }
   const belowGrade = float(1.0).sub(step(0.0, gridV)).mul(wall);
   const solid = max(max(inPier.mul(float(1.0).sub(isGroundFloor)), max(blank, belowGrade)), max(partial, baseWall));
   return {
     isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone,
     wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, partial, coping, kind, inPier,
-    paintWall, paintAccent, paintStyle
+    paintWall, paintAccent, paintStyle, family, detail, storeyHeight: floorHeight
   };
 }
 
@@ -876,7 +886,7 @@ function createStorefrontMaterial() {
 }
 
 // Entrances share the facade surface, including its lighting, shadows and distance filtering.
-function createBuildingEntrance(facade, trim, local) {
+function createBuildingEntrance(facade, trim, local, squareTopped = float(0), registoAbove = float(0)) {
   const { wallS, wallW, wallH, fromTop, boxSeed, uCoord, vCoord, back, isRoof, coping, kind } = facade;
   const width = local ? wallW.div(max(floor(wallW.div(28).add(0.5)), 1)) : float(28);
   const horizontal = local ? wallS : uCoord.mul(mix(sign(facadeWorldNormal.z), sign(facadeWorldNormal.x).negate(), facadeAlongZ));
@@ -890,13 +900,20 @@ function createBuildingEntrance(facade, trim, local) {
   const grounded = local ? float(1).sub(step(0.35, vCoord.add(fromTop).sub(wallH))) : float(1);
   const arch = (reach, top, bottom) => {
     const spring = top.sub(reach);
-    const straight = band(x, reach.negate(), reach, fw.x).mul(band(y, bottom, spring, fw.y));
+    const straight = band(x, reach.negate(), reach, fw.x).mul(band(y, bottom, spring.add(fw.y.mul(1.5)), fw.y));
     const round = clamp(reach.sub(length(vec2(x, y.sub(spring)))).div(max(fw.x, fw.y)).add(0.5), 0, 1)
       .mul(boxCoverage(y, spring, 1000, fw.y.mul(0.5)));
-    return max(straight, round);
+    const squared = band(x, reach.negate(), reach, fw.x).mul(band(y, bottom, top, fw.y));
+    return mix(max(straight, round), squared, squareTopped);
   };
-  const mask = arch(halfWidth.add(0.20), height.add(0.20), float(0)).mul(grounded).mul(step(WALL_KINDS.shop + 0.5, kind))
-    .mul(float(1).sub(max(max(back, isRoof), coping))).mul(step(1.3, width)).mul(step(1.7, height)).toVar();
+  const entranceGate = grounded.mul(step(WALL_KINDS.shop + 0.5, kind))
+    .mul(float(1).sub(max(max(back, isRoof), coping))).mul(step(1.3, width)).mul(step(1.7, height));
+  const doorMask = arch(halfWidth.add(0.20), height.add(0.20), float(0)).mul(entranceGate);
+  const REGISTO = { half: 0.26, gap: 0.08, tall: 0.62 };
+  const registoBottom = height.add(REGISTO.gap), registoTop = height.add(REGISTO.tall);
+  const registoMask = band(x, -REGISTO.half, REGISTO.half, fw.x).mul(band(y, registoBottom, registoTop, fw.y))
+    .mul(registoAbove).mul(entranceGate).mul(step(registoTop.add(0.25), facade.storeyHeight)).toVar();
+  const mask = max(doorMask, registoMask).toVar();
   const recess = arch(halfWidth.add(0.07), height.add(0.07), float(0.06));
   const leaf = arch(halfWidth, height, float(0.10));
   const leafX = mix(x, abs(x).sub(halfWidth.mul(0.5)), doubleDoor);
@@ -921,6 +938,18 @@ function createBuildingEntrance(facade, trim, local) {
       const glassColor = mix(color(0x23302c), cityUniforms.uSkyHorizonColor, fresnel.mul(0.5).add(0.10));
       const doorColor = mix(mix(door, glassColor, glazing), color(0xa6a69b), handle);
       result.assign(mix(mix(trim.mul(0.85), color(0x101515), recess), doorColor, leaf));
+      If(registoMask.greaterThan(0.001), () => {
+        const u = x.add(REGISTO.half).div(REGISTO.half * 2), v = y.sub(registoBottom).div(REGISTO.tall - REGISTO.gap);
+        const uw = fw.x.div(REGISTO.half * 2), vw = fw.y.div(REGISTO.tall - REGISTO.gap);
+        const box = (a, b) => band(u, a, b, uw).mul(band(v, a, b, vw));
+        const frame = box(0.1, 0.9).sub(box(0.17, 0.83)).clamp(0, 1);
+        const figure = max(
+          smoothstep(0.16, 0.12, length(vec2(u.sub(0.5), v.sub(0.66).mul(0.8)))),
+          band(u, 0.36, 0.64, uw).mul(band(v, 0.2, 0.5, vw))
+        );
+        const tile = mix(color(0xeef0ea), color(0x2f62b8), max(frame, figure));
+        result.assign(mix(result, tile, box(0.1, 0.9)));
+      });
     });
     return result;
   })();
@@ -986,37 +1015,63 @@ function createPortugueseFacadeMaterial(opts = {}) {
   const cWhitewash = color(0xf1ebdc);
   const cIron = color(0x1c1e1f);
 
-  const halfWinX = (1.0 - windowRatioX) * 0.5;
-  const halfWinY = (1.0 - windowRatioY) * 0.5;
   const FRAME_X = 0.028;
   const FRAME_Y = 0.02;
   const SHUTTER_WIDTH = 0.2;
   const BALCONY_SILL = 0.09;
   const BALCONY_RAIL = 0.3;
+  const SURROUND_X = 0.045;
+  const SURROUND_Y = 0.03;
+  const ROLLER_BOX = 0.1;
+  const PLINTH_LIP = 0.05;
 
   mat.aoNode = canyonSkyAONode();
 
   const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, cornerPier, footprintLocal);
   const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone, coping } = facade;
-  const { wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, paintWall, paintAccent, paintStyle } = facade;
+  const { wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, paintWall, paintAccent, paintStyle, detail } = facade;
   const open = float(1.0).sub(solid);
   const front = float(1.0).sub(back);
   const styled = (value, code) => step(abs(value.sub(code)), 0.5);
+  const isFamily = (k) => (footprintLocal ? styled(facade.family, k) : float(0.0));
+  const byFamily = (oldTown, cacilhas, block, tower, legacy) => (footprintLocal
+    ? mix(mix(mix(float(oldTown), float(cacilhas), isFamily(1)), float(block), isFamily(2)), float(tower), isFamily(3))
+    : float(legacy));
+  const houses = max(isFamily(0), isFamily(1));
+  const modern = max(isFamily(2), isFamily(3));
+  const isBlock = isFamily(2);
+  const isTower = isFamily(3);
   const azulejoCode = paintStyle.x;
   const frameCode = paintStyle.y;
   const bandCode = paintStyle.z;
-  const shuttered = paintStyle.w;
+  const shutterCode = paintStyle.w;
+  const shuttered = styled(shutterCode, 1);
+  const rollerBoxed = styled(shutterCode, 2).mul(isBlock);
+  const balconyVariant = mod(detail, 4.0);
+  const hasRegisto = step(0.5, mod(floor(detail.div(4.0)), 2.0));
+  const squareDoor = step(0.5, mod(floor(detail.div(8.0)), 2.0));
 
-  const frameColor = mix(mix(color(0x3d6b52), color(0xf0ede4), step(0.5, frameCode)), color(0x6b4a34), step(1.5, frameCode));
-  const surroundColor = mix(paintAccent, cWhitewash, step(0.5, bandCode));
+  const frameColor = mix(mix(mix(color(0x3d6b52), color(0xf0ede4), step(0.5, frameCode)), color(0x6b4a34), step(1.5, frameCode)),
+    color(0x3b4044), step(2.5, frameCode));
+  const stoneTone = step(0.5, fract(tone.mul(3.3)));
+  const surroundColor = mix(mix(color(0xe8e0c8), color(0xf3f0e8), stoneTone), color(0xb9b6ae), modern);
+  const roofColorTone = fract(tone.mul(6.1));
 
   const decorated = front.mul(float(1.0).sub(blank)).mul(float(1.0).sub(isRoof));
-  const firstFloor = step(0.5, cellId.y).mul(step(cellId.y, 1.5));
-  const hasBalconies = step(fract(tone.mul(5.3)), 0.65);
-  const balcony = firstFloor.mul(decorated).mul(open).mul(hasBalconies);
+  const balconyFloor = step(0.5, cellId.y).mul(step(cellId.y, byFamily(1, 2, 99, -1, 1).add(0.5)));
+  const hasBalconies = step(fract(tone.mul(5.3)), byFamily(0.6, 0.65, 0.85, 0.0, 0.65));
+  const everyBay = max(styled(balconyVariant, 3), houses);
+  const balconyBay = max(everyBay, step(mod(cellId.x, 2.0), 0.5));
+  const balcony = balconyFloor.mul(decorated).mul(open).mul(hasBalconies).mul(balconyBay);
+  const variant = balconyVariant.mul(isBlock);
+  const isIron = float(1.0).sub(step(0.5, variant));
+  const isLoggia = styled(variant, 1);
+  const isSlabBalcony = styled(variant, 2);
+  const isVaranda = styled(variant, 3);
 
-  const effHalfX = float(halfWinX);
-  const effHalfY = mix(float(halfWinY), float(BALCONY_SILL), balcony);
+  const effHalfX = byFamily(0.30, 0.31, 0.22, 0.05, (1.0 - windowRatioX) * 0.5);
+  const baseHalfY = byFamily(0.23, 0.24, 0.30, 0.22, (1.0 - windowRatioY) * 0.5);
+  const effHalfY = mix(baseHalfY, float(BALCONY_SILL), balcony);
   const winUV = clamp(
     vec2(
       cellUV.x.sub(effHalfX).div(max(0.01, float(1.0).sub(effHalfX.mul(2.0)))),
@@ -1027,18 +1082,21 @@ function createPortugueseFacadeMaterial(opts = {}) {
   );
   const windowOpening = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open)
     .mul(filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY), fw.y)).mul(float(1.0).sub(isRoof));
-  const aptRoom = apartmentInteriorBehind(windowOpening, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62), fw);
-  const entrance = createBuildingEntrance(facade, surroundColor, boxLocal || footprintLocal);
+  const aptRoom = apartmentInteriorBehind(windowOpening, uCoord, vCoord, winUV, cellId, bayWidth, facade.storeyHeight, uSeed, uWarmth, uLitProbability.mul(0.62), fw);
+  const entrance = createBuildingEntrance(facade, surroundColor, boxLocal || footprintLocal, squareDoor, hasRegisto);
 
   const hasBase = max(styled(bandCode, 1), styled(bandCode, 3));
   const hasQuoins = max(styled(bandCode, 2), styled(bandCode, 3));
-  const baseBand = hasBase.mul(step(vCoord, 0.95)).mul(decorated);
-  const quoinReach = float(0.42).add(mod(floor(vCoord.div(0.4)), 2.0).mul(0.18));
-  const quoins = hasQuoins.mul(step(min(wallS, wallW.sub(wallS)), quoinReach)).mul(decorated);
+  const plinthHeight = byFamily(1.0, 0.9, 0.0, 0.0, 0.95);
+  const baseBand = hasBase.mul(step(vCoord, plinthHeight)).mul(decorated);
+  const plinthLip = hasBase.mul(step(plinthHeight.sub(PLINTH_LIP), vCoord)).mul(step(vCoord, plinthHeight)).mul(decorated);
+  const cornerStrip = hasQuoins.mul(step(min(wallS, wallW.sub(wallS)), 0.3)).mul(decorated);
+  const slabBandHalf = mix(float(0.14), float(0.2), isTower);
+  const slabBand = styled(bandCode, 4).mul(step(0.8, gridV)).mul(filteredPulse(fract(gridV.add(slabBandHalf)), 0.0, slabBandHalf.mul(2.0), fw.y)).mul(decorated);
 
   const tiledEverywhere = max(styled(azulejoCode, 1), styled(azulejoCode, 2));
   const tiledBelow = max(styled(azulejoCode, 3), styled(azulejoCode, 4));
-  const tiledTop = uFloorHeight.mul(2.0);
+  const tiledTop = facade.storeyHeight.mul(2.0);
   const tiledAbove = max(tiledEverywhere, tiledBelow.mul(step(vCoord, tiledTop)));
   const azulejoMask = tiledAbove.mul(decorated).mul(float(1.0).sub(coping)).mul(float(1.0).sub(baseBand));
   const greenTiles = max(styled(azulejoCode, 2), styled(azulejoCode, 4));
@@ -1046,8 +1104,8 @@ function createPortugueseFacadeMaterial(opts = {}) {
   const windowGeometry = (frameX, frameY, fwx, fwy) => {
     const inner = filteredPulse(cellUV.x, effHalfX.add(frameX), float(1.0).sub(effHalfX).sub(frameX), fwx).mul(open)
       .mul(filteredPulse(cellUV.y, effHalfY.add(frameY), float(1.0).sub(effHalfY).sub(frameY), fwy));
-    const sashBarY = lineAA(cellUV.y.sub(0.52), 0.012).mul(float(1.0).sub(isGroundFloor));
-    const sashBarX = lineAA(cellUV.x.sub(0.50), 0.009).mul(float(1.0).sub(isGroundFloor)).mul(0.55);
+    const sashBarY = lineAA(cellUV.y.sub(0.52), 0.012).mul(float(1.0).sub(isGroundFloor)).mul(float(1.0).sub(modern));
+    const sashBarX = lineAA(cellUV.x.sub(0.50), 0.009).mul(float(1.0).sub(isGroundFloor)).mul(float(1.0).sub(isTower)).mul(0.55);
     return { inner, sash: max(sashBarY, sashBarX) };
   };
 
@@ -1062,9 +1120,19 @@ function createPortugueseFacadeMaterial(opts = {}) {
     const isCornice = max(
       filteredPulse(cornicePhase, 0.86, 1.0, fw.y.div(6.0)).mul(front),
       isGroundFloor.mul(filteredPulse(cellUV.y, 0.86, 1.0, fw.y))
-    );
+    ).mul(float(1.0).sub(isTower));
 
     const { inner, sash } = windowGeometry(FRAME_X, FRAME_Y, fw.x, fw.y);
+
+    const stoneHouse = houses.mul(step(0.35, fract(tone.mul(11.7))));
+    const surroundBox = filteredPulse(cellUV.x, max(effHalfX.sub(SURROUND_X), 0.0), min(oneMinusEffX.add(SURROUND_X), 1.0), fw.x).mul(open)
+      .mul(filteredPulse(cellUV.y, max(effHalfY.sub(SURROUND_Y), 0.01), min(oneMinusEffY.add(SURROUND_Y), 1.0), fw.y));
+    const surroundMask = surroundBox.mul(stoneHouse).mul(decorated).mul(float(1.0).sub(isCornice));
+    const rollerBox = rollerBoxed.mul(open).mul(decorated).mul(float(1.0).sub(isGroundFloor)).mul(float(1.0).sub(isCornice))
+      .mul(filteredPulse(cellUV.x, max(effHalfX.sub(0.015), 0.0), min(oneMinusEffX.add(0.015), 1.0), fw.x))
+      .mul(filteredPulse(cellUV.y, oneMinusEffY, min(oneMinusEffY.add(ROLLER_BOX), 1.0), fw.y));
+    const rollerColor = mix(color(0xe6dfce), color(0xa4a9a8), step(0.5, fract(tone.mul(4.1))))
+      .mul(float(1.0).sub(gridLine(vCoord, 0.05, 0.008).mul(0.16)));
 
     const isWindowOpening = inX.mul(inY).mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(isCornice));
     const isWindowGlass = inner.mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(isCornice)).mul(float(1.0).sub(sash));
@@ -1080,16 +1148,24 @@ function createPortugueseFacadeMaterial(opts = {}) {
     const slats = filteredPulse(fract(slatCoord), 0.0, 0.62, fwidth(slatCoord));
     const shutterColor = frameColor.mul(mix(float(0.7), float(1.0), slats));
 
-    const balconyZone = filteredPulse(cellUV.x, effHalfX.sub(0.09), oneMinusEffX.add(0.09), fw.x);
+    const zoneLow = mix(effHalfX.sub(0.09), float(0.03), isBlock);
+    const zoneHigh = mix(oneMinusEffX.add(0.09), float(0.97), isBlock);
+    const balconyZone = filteredPulse(cellUV.x, zoneLow, zoneHigh, fw.x);
     const railTop = effHalfY.add(BALCONY_RAIL);
     const railHeight = filteredPulse(cellUV.y, effHalfY, railTop, fw.y);
-    const balconySlab = balconyZone.mul(filteredPulse(cellUV.y, effHalfY.sub(0.045), effHalfY, fw.y)).mul(balcony);
-    const balconyBars = max(
+    const slabThickness = mix(float(0.045), float(0.06), isBlock);
+    const balconySlab = balconyZone.mul(filteredPulse(cellUV.y, effHalfY.sub(slabThickness), effHalfY, fw.y)).mul(balcony);
+    const ironBars = max(
       gridLine(cellUV.x.mul(bayWidth), 0.13, 0.009).mul(railHeight),
       max(filteredPulse(cellUV.y, railTop.sub(0.014), railTop, fw.y),
         filteredPulse(cellUV.y, effHalfY.add(0.13), effHalfY.add(0.142), fw.y))
     );
-    const railing = balconyZone.mul(balconyBars).mul(balcony).mul(float(1.0).sub(balconySlab));
+    const horizontalRail = (height) => filteredPulse(cellUV.y, effHalfY.add(height), effHalfY.add(height + 0.014), fw.y);
+    const loggiaRails = max(max(horizontalRail(0.0), horizontalRail(0.09)), max(horizontalRail(0.18), horizontalRail(0.286)));
+    const railPattern = isIron.mul(ironBars).add(isLoggia.mul(loggiaRails)).add(isSlabBalcony.mul(railHeight));
+    const railing = balconyZone.mul(railPattern.clamp(0.0, 1.0)).mul(balcony).mul(float(1.0).sub(balconySlab)).mul(float(1.0).sub(isVaranda));
+    const varandaPane = balconyZone.mul(filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY.mul(0.5)), fw.y)).mul(balcony).mul(isVaranda);
+    const varandaFrame = varandaPane.mul(max(gridLine(cellUV.x, 1.0 / 3.0, 0.012), gridLine(cellUV.y, 0.5, 0.008)));
 
     const brickH = 0.24;
     const brickL = 0.56;
@@ -1117,10 +1193,14 @@ function createPortugueseFacadeMaterial(opts = {}) {
     const brickCell = vec2(floor(colCoord), courseRow);
     const brickRnd = hash2D(brickCell.add(vec2(uSeed, 5.3))).sub(0.5).mul(brickVar).mul(brickAmount);
 
-    const streakNoise = mix(float(0.5), noise2D(vec2(uCoord.mul(1.4), vCoord.mul(0.05))), float(1.0).sub(smoothstep(0.5, 1.0, uFw.mul(1.4))));
-    const sootDirt = smoothstep(0.25, 0.78, streakNoise).mul(float(1.0).sub(smoothstep(0.0, 180.0, vCoord))).mul(0.36);
+    const grimeNoise = mix(float(0.5), noise2D(vec2(uCoord.mul(0.45), vCoord.mul(0.22)).add(tone.mul(23.0))), float(1.0).sub(smoothstep(0.5, 1.0, uFw.mul(0.45))));
+    const sootDirt = smoothstep(0.3, 0.85, grimeNoise).mul(float(1.0).sub(smoothstep(0.0, 40.0, vCoord))).mul(0.16);
     const mottle = noise2D(vec2(uCoord.mul(0.8), vCoord.mul(0.8)).add(tone.mul(19.0))).sub(0.5)
       .mul(float(1.0).sub(smoothstep(0.4, 1.2, uFw.mul(0.8)))).mul(0.12);
+    const slabStreaks = smoothstep(0.4, 0.8, noise2D(vec2(uCoord.mul(1.1), vCoord.mul(0.1)).add(tone.mul(7.0))))
+      .mul(float(1.0).sub(smoothstep(0.5, 1.0, uFw.mul(1.1))));
+    const slabStain = isBlock.mul(decorated).mul(step(1.0, gridV)).mul(slabStreaks)
+      .mul(float(1.0).sub(smoothstep(0.0, 0.35, fract(gridV)))).mul(0.2);
 
     const lintelShadow = smoothstep(oneMinusEffY.sub(0.14), oneMinusEffY, cellUV.y).mul(0.58);
     const jambShadow = float(1.0).sub(smoothstep(effHalfX, effHalfX.add(0.08), cellUV.x)).mul(0.42);
@@ -1209,7 +1289,8 @@ function createPortugueseFacadeMaterial(opts = {}) {
     });
 
     const plasterTint = paintWall.mul(float(1.0).add(mottle));
-    const paintedWall = mix(plasterTint, paintAccent, max(baseBand, quoins));
+    const bandedWall = mix(plasterTint, paintAccent, max(baseBand, slabBand));
+    const paintedWall = mix(bandedWall, surroundColor, max(cornerStrip, plinthLip)).mul(float(1.0).sub(slabStain));
     const wallTint = mix(mix(mix(paintedWall, backTint, back), tilePaint.xyz, tilePaint.w), signPaint.xyz, signPaint.w);
     const trimMix = max(isCornice.mul(0.62).add(isGroundFloor.mul(0.28)), coping.mul(0.8));
     const masonryTint = mix(wallTint, surroundColor, trimMix.mul(float(1.0).sub(tilePaint.w)))
@@ -1229,34 +1310,49 @@ function createPortugueseFacadeMaterial(opts = {}) {
     const recessShade = float(1.0).sub(max(lintelShadow, jambShadow));
 
     const upperGlassBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, upperGrime);
-    const glassCol = mix(upperGlassBase, cityUniforms.uSkyHorizonColor, fresnel.mul(0.52).add(0.08)).mul(recessShade);
+    const glassReflection = fresnel.mul(0.5).add(0.2).add(isTower.mul(0.15));
+    const glassCol = mix(upperGlassBase, cityUniforms.uSkyHorizonColor, glassReflection).mul(recessShade);
+    const varandaGlass = mix(color(0x8fa7b0), cityUniforms.uSkyHorizonColor, fresnel.mul(0.4).add(0.3)).mul(recessShade);
 
     const frameCol = frameColor.mul(recessShade.mul(0.5).add(0.5));
 
     const roofAcross = step(0.5, fract(tone.mul(3.1)));
-    const ribCoord = mix(positionWorld.x, positionWorld.z, roofAcross).div(0.3);
-    const courseCoord = mix(positionWorld.z, positionWorld.x, roofAcross).div(0.42);
+    const slope = normalWorldGeometry.xz;
+    const slopeLength = length(slope);
+    const pitched = step(0.05, slopeLength);
+    const downhill = slope.div(max(slopeLength, 0.001));
+    const alongRibs = dot(positionWorld.xz, vec2(downhill.y.negate(), downhill.x));
+    const alongCourses = dot(positionWorld.xz, downhill);
+    const ribCoord = mix(mix(positionWorld.x, positionWorld.z, roofAcross), alongRibs, pitched).div(0.3);
+    const courseCoord = mix(mix(positionWorld.z, positionWorld.x, roofAcross), alongCourses, pitched).div(0.42);
     const roofResolved = float(1.0).sub(smoothstep(0.12, 0.4, fwidth(ribCoord)));
     const ribShade = float(0.5).add(cos(ribCoord.mul(6.2832)).mul(0.5));
     const courseJoint = gridLine(courseCoord, 1.0, 0.035).mul(0.35);
     const roofTile = hash2D(vec2(floor(ribCoord), floor(courseCoord)).add(vec2(tone.mul(41.0), 2.7)));
-    const terracotta = mix(color(0xa9502f), color(0xbb6238), roofTile);
+    const terracotta = mix(mix(color(0xa9502f), color(0xbb6238), roofTile), color(0x98745e), roofColorTone.mul(0.4));
     const roofWeather = noise2D(positionWorld.xz.mul(0.35)).mul(0.5).add(0.75);
-    const roofCol = terracotta.mul(roofWeather)
+    const tiledRoof = terracotta.mul(roofWeather)
       .mul(mix(float(0.86), mix(float(0.66), float(1.0), ribShade).mul(float(1.0).sub(courseJoint)), roofResolved));
+    const flatRoof = mix(color(0x6f6d68), color(0xa9a69e), smoothstep(0.45, 0.7, noise2D(positionWorld.xz.mul(0.12).add(tone.mul(13.0)))))
+      .mul(roofWeather);
+    const roofCol = mix(tiledRoof, flatRoof, modern.mul(float(1.0).sub(pitched)));
 
     const wallOrRoof = mix(masonryWeathered, roofCol, isRoof);
-    const withShutters = mix(wallOrRoof, shutterColor, shutters);
+    const withSurround = mix(wallOrRoof, surroundColor, surroundMask);
+    const withRollerBox = mix(withSurround, rollerColor, rollerBox);
+    const withShutters = mix(withRollerBox, shutterColor, shutters);
     const withFrames = mix(withShutters, frameCol, framing);
     const withGlass = mix(withFrames, glassCol, isWindowGlass);
     const withSlab = mix(withGlass, surroundColor.mul(0.92), balconySlab);
-    const withIron = mix(withSlab, cIron, railing);
+    const withVaranda = mix(withSlab, mix(varandaGlass, frameColor, varandaFrame), varandaPane);
+    const railColor = mix(cIron, mix(paintAccent, paintWall, 0.2).mul(0.95), isSlabBalcony);
+    const withIron = mix(withVaranda, railColor, railing);
     return mix(withIron, entrance.color, entrance.mask);
   })();
 
   mat.roughnessNode = Fn(() => {
     const belt = filteredPulse(gridV.div(6.0), 0.86, 1.0, fw.y.div(6.0)).mul(front);
-    const inX = filteredPulse(cellUV.x, halfWinX, 1.0 - halfWinX, fw.x).mul(open).mul(float(1.0).sub(belt));
+    const inX = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open).mul(float(1.0).sub(belt));
     const inY = filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY), fw.y);
     const isWindow = inX.mul(inY).mul(float(1.0).sub(isRoof));
 

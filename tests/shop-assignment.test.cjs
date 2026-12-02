@@ -16,8 +16,11 @@ const shopNames = loadModule(readFileSync(join(__dirname, '../js/shop-names.js')
 });
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foundations.js'), 'utf8'));
+const family = loadModule(readFileSync(join(__dirname, '../js/building-family.js'), 'utf8'), {
+  imports: { './random.js': loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8')) }
+});
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
+  imports: { './building-family.js': family, './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const { assignShopNames } = loadModule(readFileSync(join(__dirname, '../js/shop-assignment.js'), 'utf8'), {
   imports: { './building-collision.js': collision, './building-details.js': details, './shop-names.js': shopNames }

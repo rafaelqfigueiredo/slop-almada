@@ -28,14 +28,61 @@ function partyWallHeight(record, a, b, neighbours) {
 // ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
 // instead, a quad per shop, so the facade shaders never run the shop fronts. Records list their `awnings`
 // (building-details.js): the shops under them leave their names to the awnings.
+const PAINT_STRIDE = 14;
+
 function splitPaint(paints) {
-  const wall = [], accent = [], style = [];
-  for (let i = 0; i < paints.length; i += 10) {
+  const wall = [], accent = [], style = [], look = [];
+  for (let i = 0; i < paints.length; i += PAINT_STRIDE) {
     wall.push(paints[i], paints[i + 1], paints[i + 2]);
     accent.push(paints[i + 3], paints[i + 4], paints[i + 5]);
     style.push(paints[i + 6], paints[i + 7], paints[i + 8], paints[i + 9]);
+    look.push(paints[i + 10], paints[i + 11], paints[i + 12], paints[i + 13]);
   }
-  return { paintWall: [wall, 3], paintAccent: [accent, 3], paintStyle: [style, 4] };
+  return { paintWall: [wall, 3], paintAccent: [accent, 3], paintStyle: [style, 4], paintLook: [look, 4] };
+}
+
+
+const SAME_POINT = 0.01;
+const samePoint = (p, x, z) => Math.abs(p.x - x) < SAME_POINT && Math.abs(p.z - z) < SAME_POINT;
+
+function gableApexOf(roof, a, b) {
+  const [q0, q1, q2, q3] = roof.ordered;
+  const joins = (p, q) => (samePoint(p, a.x, a.y) && samePoint(q, b.x, b.y)) || (samePoint(p, b.x, b.y) && samePoint(q, a.x, a.y));
+  if (joins(q1, q2)) return roof.ridge[1];
+  if (joins(q3, q0)) return roof.ridge[0];
+  return null;
+}
+
+function addRoofTriangle(cell, points, base, height, seed, paintVertex) {
+  const [p, q, r] = points;
+  const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z, vx = r.x - p.x, vy = r.y - p.y, vz = r.z - p.z;
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const flip = ny < 0;
+  if (flip) { nx = -nx; ny = -ny; nz = -nz; }
+  const length = Math.hypot(nx, ny, nz) || 1;
+  const offset = cell.positions.length / 3;
+  for (const point of flip ? [p, r, q] : [p, q, r]) {
+    cell.positions.push(point.x, point.y, point.z);
+    cell.normals.push(nx / length, ny / length, nz / length);
+    cell.boxes.push(1, height, height, seed);
+    cell.walls.push(0, 0, WALL_KINDS.front, base);
+    cell.paints.push(...paintVertex);
+  }
+  cell.indices.push(offset, offset + 1, offset + 2);
+}
+
+function addPitchedRoof(cell, roof, eaveY, base, height, seed, paintVertex) {
+  const at = (p, y = eaveY) => ({ x: p.x, y, z: p.z });
+  const [q0, q1, q2, q3] = roof.ordered.map((p) => at(p));
+  const [r0, r1] = roof.ridge.map((p) => at(p, eaveY + roof.rise));
+  const add = (...points) => addRoofTriangle(cell, points, base, height, seed, paintVertex);
+  if (roof.kind === 'pyramid') {
+    add(q0, q1, r0); add(q1, q2, r0); add(q2, q3, r0); add(q3, q0, r0);
+    return;
+  }
+  add(q0, q1, r1); add(q0, r1, r0);
+  add(q2, q3, r0); add(q2, r0, r1);
+  if (roof.kind === 'hip') { add(q1, q2, r1); add(q3, q0, r0); }
 }
 
 function createBuildingFootprints(buckets, storefrontMaterial = null) {
@@ -60,22 +107,24 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     return mesh;
   };
   const linear = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-  const DEFAULT_PAINT = { wall: 0xeadfc2, accent: 0xf1ebdc, style: [0, 0, 0, 0] };
+  const DEFAULT_PAINT = { wall: 0xeadfc2, accent: 0xf1ebdc, style: [0, 0, 0, 0], look: [1, 3.3, 2.2, 0] };
   const cellKey = record => Math.floor(record.cx / 1000) + ',' + Math.floor(record.cz / 1000);
   const shopCells = new Map();
 
-  for (const { material, records, getNeighbours, groundFloor = Infinity } of buckets) {
+  for (const { material, records, getNeighbours, groundFloor: bucketGroundFloor = Infinity } of buckets) {
     const cells = new Map();
     records.forEach((record, index) => {
       if (!(record.height > 0)) return;
       const key = cellKey(record);
       let cell = cells.get(key);
-      if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [], bases: [], paints: [] }));
+      if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [], paints: [] }));
+      const groundFloor = record.groundFloor ?? bucketGroundFloor;
       const height = record.height, top = height + 0.22, base = record.baseY ?? 0;
+      const roof = record.roof;
       const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
       const neighbours = getNeighbours && height <= 60 ? getNeighbours(record) : [];
       const paint = record.paint ?? DEFAULT_PAINT;
-      const paintVertex = [...linear(paint.wall), ...linear(paint.accent), ...paint.style];
+      const paintVertex = [...linear(paint.wall), ...linear(paint.accent), ...paint.style, ...(paint.look ?? DEFAULT_PAINT.look)];
       const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
 
       for (const polygon of record.polygons) {
@@ -107,17 +156,18 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
               cell.positions.push(run.x0, from, run.z0, run.x1, from, run.z1, run.x0, to, run.z0, run.x1, to, run.z1);
               for (let k = 0; k < 4; k++) {
                 cell.normals.push(nx, 0, nz);
-                cell.bases.push(origin);
                 // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
                 cell.boxes.push(width, wallHeight, adjacentHeight ? exposedHeight : wallHeight, seed);
                 const along = k % 2 ? run.t1 : run.t0;
-                cell.walls.push(reverse ? 1 - along : along, k < 2 ? to - from : 0, faceKind);
+                cell.walls.push(reverse ? 1 - along : along, k < 2 ? to - from : 0, faceKind, origin);
                 cell.paints.push(...paintVertex);
               }
               cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
             };
+            let lastOrigin = base;
             for (const run of wallRuns(groundHeight, a.x, a.y, b.x, b.y, { base, maxRise, units })) {
               const rise = run.origin - base;
+              lastOrigin = run.origin;
               const bottom = shopFront ? run.origin + groundFloor : run.floor;
               addFace(run, bottom, top + base, kind, run.origin, height - rise);
               if (!shopFront) continue;
@@ -138,16 +188,31 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
               }
               shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
             }
+            const gableApex = !i && roof?.kind === 'gable' ? gableApexOf(roof, a, b) : null;
+            if (gableApex) {
+              const origin = lastOrigin, offset = cell.positions.length / 3, rise = roof.rise;
+              cell.positions.push(a.x, top + base, a.y, b.x, top + base, b.y, gableApex.x, top + base + rise, gableApex.z);
+              [[reverse ? 1 : 0, 0], [reverse ? 0 : 1, 0], [0.5, -rise]].forEach(([along, fromTop]) => {
+                cell.normals.push(nx, 0, nz);
+                cell.boxes.push(width, height - (origin - base), height - (origin - base), seed);
+                cell.walls.push(along, fromTop, kind, origin);
+                cell.paints.push(...paintVertex);
+              });
+              cell.indices.push(offset, offset + 1, offset + 2);
+            }
           }
         });
+        if (roof) {
+          addPitchedRoof(cell, roof, top + base, base, height, seed, paintVertex);
+          continue;
+        }
         const triangles = THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
         const points = rings.flat(), offset = cell.positions.length / 3;
         for (const p of points) {
           cell.positions.push(p.x, top + base, p.y);
           cell.normals.push(0, 1, 0);
-          cell.bases.push(base);
           cell.boxes.push(1, height, height, seed);
-          cell.walls.push(0, 0, WALL_KINDS.front);
+          cell.walls.push(0, 0, WALL_KINDS.front, base);
           cell.paints.push(...paintVertex);
         }
         for (const [a, b, c] of triangles) cell.indices.push(offset + a, offset + c, offset + b);
@@ -156,7 +221,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     for (const cell of cells.values()) {
       if (!cell.indices.length) continue;
       addChunk('SurveyedBuildingChunk', material, { position: [cell.positions, 3], normal: [cell.normals, 3],
-        box: [cell.boxes, 4], facadeWall: [cell.walls, 3], baseY: [cell.bases, 1], ...splitPaint(cell.paints) }, cell.indices);
+        box: [cell.boxes, 4], facadeWall: [cell.walls, 4], ...splitPaint(cell.paints) }, cell.indices);
     }
   }
 

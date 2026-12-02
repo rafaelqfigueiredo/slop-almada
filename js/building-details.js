@@ -2,6 +2,7 @@ import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { groundHeight } from './terrain.js';
 import { runOrigin, maxRiseOf } from './building-foundations.js';
 import { GENERIC_ROWS, rowToPick } from './shop-names.js';
+import { FAMILY } from './building-family.js';
 
 // Shop walls split into equal shops of about 7.5 m: building-footprints.js draws each with the storefront material,
 // and the awnings hang on the same shops
@@ -57,6 +58,53 @@ function containsBox(polygon, x, z, w, d, cs, sn) {
   return true;
 }
 
+
+const PARAPETS = {
+  [FAMILY.oldTown]: { h: 0.35, d: 0.2 },
+  [FAMILY.cacilhas]: { h: 0.4, d: 0.2 },
+  [FAMILY.block]: { h: 0.5, d: 0.2 },
+  [FAMILY.tower]: { h: 0.9, d: 0.2 }
+};
+const parapetFor = (family) => PARAPETS[family] ?? PARAPETS[FAMILY.block];
+const CHIMNEY_CHANCE = { [FAMILY.oldTown]: [0.85, 0.35], [FAMILY.cacilhas]: [0.6, 0.2] };
+
+// Chimneys stand on the ridge of a pitched roof, which is where their stacks clear it
+function placeRidgeChimneys(b, detail, rand) {
+  const [r0, r1] = b.roof.ridge;
+  const roofY = b.height + 0.22 + (b.baseY ?? 0);
+  const ry = Math.atan2(r1.x - r0.x, r1.z - r0.z) - Math.PI / 2;
+  const chances = CHIMNEY_CHANCE[b.family] ?? [0.5, 0.1];
+  const length = Math.hypot(r1.x - r0.x, r1.z - r0.z);
+  chances.forEach((chance, index) => {
+    if (rand() > chance) return;
+    const t = length < 1.5 ? 0.5 : index ? 0.7 + rand() * 0.15 : 0.15 + rand() * 0.2;
+    const w = 0.5 + rand() * 0.2, d = 0.5 + rand() * 0.2;
+    detail.chimneys.push({ x: r0.x + (r1.x - r0.x) * t, y: roofY + b.roof.rise - 0.25, z: r0.z + (r1.z - r0.z) * t,
+      w, d, h: 1.2 + rand() * 0.8, ry });
+  });
+}
+
+// Flat roofs of the blocks and towers: the lift motor room, a few vents and the odd aerial mast
+function placeRoofClutter(b, detail, rand, roofSpot) {
+  if (b.family <= FAMILY.cacilhas) {
+    const spot = rand() < 0.6 ? roofSpot(0.6, 0.6) : null;
+    if (spot) detail.chimneys.push({ ...spot, w: 0.6, d: 0.6, h: 1.4 });
+    return;
+  }
+  const tower = b.family === FAMILY.tower;
+  const liftSize = tower ? 4.2 : 3.2;
+  const lift = roofSpot(liftSize, liftSize);
+  if (lift) detail.chimneys.push({ ...lift, w: liftSize, d: liftSize, h: 2.4 });
+  for (let i = Math.floor(rand() * 4); i > 0; i--) {
+    const w = 0.7 + rand() * 0.5, d = 0.7 + rand() * 0.5, spot = roofSpot(w, d);
+    if (spot) detail.chimneys.push({ ...spot, w, d, h: 0.6 + rand() * 0.6 });
+  }
+  if (rand() < 0.5) {
+    const spot = roofSpot(0.08, 0.08);
+    if (spot) detail.chimneys.push({ ...spot, w: 0.08, d: 0.08, h: 2.2 + rand() * 1.8 });
+  }
+}
+
 // `groundFloor`: the height of the building's shop fronts, the top of its storefronts
 function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
   const roofY = b.height + 0.22;
@@ -74,11 +122,16 @@ function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
       && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
   }
 
-  for (const e of edges.slice(0, 16)) {
-    const x = e.x - e.nx * 0.1, z = e.z - e.nz * 0.1;
-    const cs = -e.nz, sn = -e.nx;
-    if (blocked(x, z, e.length - 0.1, 0.65, cs, sn, true)) continue;
-    detail.cornices.push({ x, y: roofY + baseY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
+  const pitched = Boolean(b.roof);
+  if (!pitched) {
+    const parapet = parapetFor(b.family);
+    for (const e of edges.slice(0, 16)) {
+      const x = e.x - e.nx * parapet.d / 2, z = e.z - e.nz * parapet.d / 2;
+      const cs = -e.nz, sn = -e.nx;
+      if (blocked(e.x - e.nx * 0.1, e.z - e.nz * 0.1, e.length - 0.1, 0.65, cs, sn, true)) continue;
+      detail.cornices.push({ x, y: roofY + baseY + parapet.h * 0.6, z, w: e.length - 0.1, h: parapet.h, d: parapet.d,
+        ry: Math.atan2(sn, cs) });
+    }
   }
 
   const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
@@ -107,11 +160,8 @@ function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
       }
       return null;
     }
-    for (let chimney = 0; chimney < 2; chimney++) {
-      if (rand() > (chimney ? 0.3 : 0.75)) continue;
-      const w = 0.55 + rand() * 0.25, d = 0.55 + rand() * 0.25, spot = roofSpot(w, d);
-      if (spot) detail.chimneys.push({ ...spot, w, d, h: 1.3 + rand() * 1.0 });
-    }
+    if (pitched) placeRidgeChimneys(b, detail, rand);
+    else placeRoofClutter(b, detail, rand, roofSpot);
   }
 
   let count = 0;
