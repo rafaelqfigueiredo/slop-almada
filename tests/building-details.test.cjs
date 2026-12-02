@@ -6,8 +6,11 @@ const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foundations.js'), 'utf8'));
+const shopNames = loadModule(readFileSync(join(__dirname, '../js/shop-names.js'), 'utf8'), {
+  imports: { './shop-geodata.js': { SHOPS: [] } }
+});
 const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations }
+  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
@@ -87,6 +90,24 @@ test('awnings hang centred on the storefront\'s shop units and fit inside them',
     }
   }
   assert.ok(checked > 20, 'exercise actual awnings');
+});
+
+test('a shop without a real name picks one of the generic names, a named shop its own row', () => {
+  const rows = new Set();
+  for (let i = 0; i < 400; i++) {
+    const pick = shopAt(i * 3.25, i * 1.5).namePick;
+    const row = Math.floor(pick * shopNames.TOTAL_ROWS);
+    assert.ok(row >= 0 && row < shopNames.GENERIC_ROWS, 'generic rows only');
+    assert.equal(shopNames.rowToPick(row), pick);
+    rows.add(row);
+  }
+  assert.equal(rows.size, shopNames.GENERIC_ROWS, 'every generic name gets used');
+  const probe = shopAt(10, 20);
+  const row = shopNames.registerShopName('Pastelaria São João');
+  assert.ok(row >= shopNames.GENERIC_ROWS);
+  const named = shopAt(10, 20, new Map([[probe.shop, shopNames.rowToPick(row)]]));
+  assert.equal(shopNames.shopNameAtRow(Math.floor(named.namePick * shopNames.TOTAL_ROWS)).name, 'Pastelaria São João');
+  assert.deepEqual([named.seed, named.lit], [probe.seed, probe.lit], 'the look of the shop stays the same');
 });
 
 test('roof accessories avoid a taller overlapping building section', () => {

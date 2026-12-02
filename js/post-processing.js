@@ -114,7 +114,7 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
   }
 
   applyPreset('golden');
-  return { outputNode, applyPreset, transitionTo, update };
+  return { outputNode, applyPreset, transitionTo, update, get exposure() { return exposure.value; } };
 }
 
 export { createPostProcessing };

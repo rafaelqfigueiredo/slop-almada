@@ -1,6 +1,7 @@
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { groundHeight } from './terrain.js';
 import { runOrigin, maxRiseOf } from './building-foundations.js';
+import { GENERIC_ROWS, rowToPick } from './shop-names.js';
 
 // Shop walls split into equal shops of about 7.5 m: building-footprints.js draws each with the storefront material,
 // and the awnings hang on the same shops
@@ -11,9 +12,10 @@ const AWNING_PROJECTION = 1.4;
 // Who keeps the shop centred at x, z on its wall, so that its storefront (building-footprints.js) and the awning hung
 // on it (storefront-details.js) agree. `shop` tells shops apart (their middles on a quarter-metre grid), `namePick`
 // (0..1) chooses the name, `seed` (0..999) the rest of the look, and lit shops keep their lights on day and night while
-// the others pull their roll-down gates in the evening. `namePick` sits in the middle of one of 4096 bins, so the
-// shader's float maths picks the same name as JS.
-function shopAt(x, z) {
+// the others pull their roll-down gates in the evening. `namePick` sits in the middle of the name's row in the sign
+// atlas, so the shader's float maths picks the same name as JS: one of the generic shops, or the real name `names`
+// (shop-assignment.js: name picks by shop key) gives this shop.
+function shopAt(x, z, names) {
   const ix = Math.round(x * 4), iz = Math.round(z * 4);
   let h = Math.imul(ix, 0x9e3779b1) ^ Math.imul(iz, 0x85ebca77);
   const next = () => {
@@ -22,8 +24,9 @@ function shopAt(x, z) {
     h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
   };
-  return { shop: ix + ',' + iz, namePick: (Math.floor(next() * 4096) + 0.5) / 4096, seed: Math.floor(next() * 1000),
-    lit: next() < 0.72 };
+  const shop = ix + ',' + iz;
+  const generic = rowToPick(Math.floor(next() * GENERIC_ROWS));
+  return { shop, namePick: names?.get(shop) ?? generic, seed: Math.floor(next() * 1000), lit: next() < 0.72 };
 }
 
 function boxCorners(x, z, w, d, cs, sn) {
@@ -127,7 +130,7 @@ function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
       const tx = -e.nz * unit / 2, tz = e.nx * unit / 2;
       const origin = runOrigin(groundHeight, x - tx, z - tz, x + tx, z + tz, baseY, maxRiseOf(b.height, groundFloor));
       const item = {
-        x: x + e.nx * w / 2, y: groundFloor - 0.05 + origin, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
+        x: x + e.nx * w / 2, y: groundFloor - 0.05 + origin, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z, b.shopNames),
         colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
         // Half of them also hang a projecting blade sign at one end of the shop
         blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0

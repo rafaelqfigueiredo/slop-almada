@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addBuildingDetails } from './building-details.js';
+import { assignShopNames } from './shop-assignment.js';
 import { createStorefrontDetails } from './storefront-details.js';
 import { WORLD_BOUNDS, SPAWN } from './world-config.js';
 import {
@@ -204,6 +205,7 @@ function buildCityBlocks(scene) {
   }
   for (const { b, detail, rand } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
+    if (b.storefronts) b.shopNames = assignShopNames(b, neighbours);
     for (const reserve of addBuildingDetails(b, detail, { rand, neighbours, groundFloor: FLOOR_HEIGHT })) addReserve(reserve);
     quadtree.insert(detail);
   }

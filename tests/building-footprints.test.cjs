@@ -40,8 +40,11 @@ const THREE = {
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foundations.js'), 'utf8'));
+const shopNames = loadModule(readFileSync(join(__dirname, '../js/shop-names.js'), 'utf8'), {
+  imports: { './shop-geodata.js': { SHOPS: [] } }
+});
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations }
+  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
@@ -264,4 +267,24 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
   assert.ok(checked > 20, 'exercise actual awnings');
+});
+
+test('a shop with a real name carries that name on its quad and on its awning', () => {
+  const b = record([p(0, 0), p(37, 0), p(37, 23), p(0, 23)]);
+  const named = shopNames.rowToPick(shopNames.registerShopName('Ótica da Praça'));
+  b.shopNames = new Map();
+  for (let u = 0; u < 5; u++) b.shopNames.set(details.shopAt(3.7 + u * 7.4, 0, undefined).shop, named);
+  b.awnings = [];
+  let state = 99;
+  const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+  details.addBuildingDetails(b, { cornices: [], chimneys: [], awnings: b.awnings }, { rand, neighbours: [b], groundFloor: 3.7 });
+  const shopMaterial = {};
+  const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
+  const shop = group.children.find(mesh => mesh.material === shopMaterial).geometry.attributes.shop.array;
+  const picks = Array.from({ length: shop.length / 16 }, (_, q) => shop[q * 16 + 1]);
+  assert.ok(picks.includes(Math.fround(named)), 'the named shop quad');
+  for (const a of b.awnings) {
+    const wantsName = b.shopNames.has(a.shop);
+    assert.equal(a.namePick === named, wantsName);
+  }
 });

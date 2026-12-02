@@ -42,6 +42,11 @@
   <link rel="modulepreload" href="./js/buildings.js" />
   <link rel="modulepreload" href="./js/building-details.js" />
   <link rel="modulepreload" href="./js/storefront-details.js" />
+  <link rel="modulepreload" href="./js/label-atlas.js" />
+  <link rel="modulepreload" href="./js/name-fit.js" />
+  <link rel="modulepreload" href="./js/shop-names.js" />
+  <link rel="modulepreload" href="./js/shop-assignment.js" />
+  <link rel="modulepreload" href="./js/shop-geodata.js" />
   <link rel="modulepreload" href="./js/building-geodata.js" />
   <link rel="preload" href="./js/building-geodata.bin.gz" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/building-footprints.js" />
@@ -68,6 +73,8 @@
   <link rel="modulepreload" href="./js/map-geodata.js" />
   <link rel="modulepreload" href="./js/map-travel.js" />
   <link rel="modulepreload" href="./js/map-view.js" />
+  <link rel="modulepreload" href="./js/places-geodata.js" />
+  <link rel="modulepreload" href="./js/place-markers.js" />
   <link rel="modulepreload" href="./js/main.js" />
   <script type="module" src="./js/main.js"></script>
   <!-- Inter (UI) -->
@@ -203,6 +210,13 @@
       <h2 class="map-city">Almada</h2>
       <p class="map-sub">Almada Velha &middot; Cacilhas</p>
     </header>
+    <aside class="map-places" aria-label="Popular places">
+      <button id="map-places-toggle" class="map-places-head" type="button" aria-expanded="true" aria-controls="map-places-list">
+        <span class="map-places-title">Popular places</span><span id="map-places-count" class="map-places-count"></span>
+        <svg class="icon map-places-chevron" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+      </button>
+      <ol id="map-places-list" class="map-places-list"></ol>
+    </aside>
     <div class="map-tools">
       <button id="map-zoom-in" class="map-tool" type="button" title="Zoom in [+]" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
       <button id="map-zoom-out" class="map-tool" type="button" title="Zoom out [-]" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>

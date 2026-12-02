@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu';
-import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, step, smoothstep, mix, min, dot } from 'three/tsl';
-import { cityUniforms, storefrontLabel, STOREFRONTS, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
+import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, floor, step, smoothstep, mix, min, dot } from 'three/tsl';
+import { cityUniforms, storefrontLabel, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
+import { fitName } from './name-fit.js';
+import { TOTAL_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
+import { createLabelAtlas } from './label-atlas.js';
 import { AWNING_PROJECTION } from './building-details.js';
 
 // Shop awnings, blade signs and the lights under the awnings, for the shops the storefront material paints: each awning
@@ -50,7 +53,7 @@ function awningGeometry() {
   return geometry;
 }
 
-const nameRow = (a) => Math.floor(a.namePick * STOREFRONTS.length);
+const nameRow = (a) => Math.floor(a.namePick * TOTAL_ROWS);
 
 // Letters stand out from the shop's colour: dark on light canvas, cream on dark
 const inkOn = (canvasColor) => mix(color(0xf6f0e2), color(0x1b1a19), step(0.32, dot(canvasColor, vec3(0.2126, 0.7152, 0.0722))));
@@ -76,7 +79,7 @@ function awningMaterial() {
     const inside = step(0, textU).mul(step(textU, 1)).mul(step(0, textV)).mul(step(textV, 1));
     // Striped canvas keeps its name to the plain valance
     const shown = valance.max(slope.mul(float(1).sub(style.y)));
-    return storefrontLabel(style.x, textU, textV).a.mul(inside).mul(shown);
+    return storefrontLabel(style.x, textU, textV).r.mul(inside).mul(shown);
   })().toVar();
   const ink = inkOn(canvasColor);
   material.colorNode = Fn(() => {
@@ -91,37 +94,38 @@ function awningMaterial() {
   return material;
 }
 
-// The blade signs' words, one cell per shop name: white letters inside a border on clear, coloured per sign
-function bladeAtlas() {
-  const cellW = 128, cellH = 192;
-  const canvas = document.createElement('canvas');
-  canvas.width = cellW * STOREFRONTS.length;
-  canvas.height = cellH;
-  const ctx = canvas.getContext('2d');
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+// The blade signs' words, one cell per shop name in a grid: white letters inside a border on clear, coloured per sign
+const BLADE_COLS = 32, BLADE_CELL = { w: 112, h: 168 }, BLADE_SCALE = 0.875;
+const BLADE_LINES = TOTAL_ROWS / BLADE_COLS;
+
+function drawBladeCell(ctx, row) {
+  const { blade: word } = shopNameAtRow(row);
+  const cellW = BLADE_CELL.w / BLADE_SCALE, cellH = BLADE_CELL.h / BLADE_SCALE;
+  ctx.scale(BLADE_SCALE, BLADE_SCALE);
   ctx.fillStyle = ctx.strokeStyle = '#fff';
   ctx.lineWidth = 5;
-  STOREFRONTS.forEach(({ blade: word }, i) => {
-    const x = i * cellW;
-    ctx.strokeRect(x + 9, 9, cellW - 18, cellH - 18);
-    // Short words stack their letters like a vertical marquee; long ones run sideways in a smaller face
-    if (word.length <= 5) {
-      const step = Math.min(34, 150 / word.length);
-      ctx.font = `800 ${Math.round(step * 0.95)}px sans-serif`;
-      [...word].forEach((ch, k) => ctx.fillText(ch, x + cellW / 2, cellH / 2 + (k - (word.length - 1) / 2) * step));
-    } else {
-      ctx.font = '800 22px sans-serif';
-      ctx.save();
-      ctx.translate(x + cellW / 2, cellH / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.fillText(word, 0, 0, cellH - 34);
-      ctx.restore();
-    }
-  });
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 8;
-  return tex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeRect(9, 9, cellW - 18, cellH - 18);
+  // Short words stack their letters like a vertical marquee; long ones run sideways in a smaller face
+  if (word.length <= 5) {
+    const step = Math.min(34, 150 / word.length);
+    ctx.font = `800 ${Math.round(step * 0.95)}px sans-serif`;
+    [...word.toLocaleUpperCase('pt-PT')].forEach((ch, k) => ctx.fillText(ch, cellW / 2, cellH / 2 + (k - (word.length - 1) / 2) * step));
+  } else {
+    ctx.font = '800 22px sans-serif';
+    const fit = fitName(word, (text) => ctx.measureText(text).width, { maxWidth: cellH - 34 });
+    const size = 22 * fit.scale;
+    ctx.font = `800 ${Math.round(size)}px sans-serif`;
+    ctx.translate(cellW / 2, cellH / 2);
+    ctx.rotate(-Math.PI / 2);
+    fit.lines.forEach((line, i) => ctx.fillText(line, 0, (i - (fit.lines.length - 1) / 2) * size * 1.1, cellH - 34));
+  }
+}
+
+function bladeAtlas() {
+  return createLabelAtlas({ cols: BLADE_COLS, lines: BLADE_LINES, cellW: BLADE_CELL.w, cellH: BLADE_CELL.h,
+    rows: registeredRows(), drawCell: drawBladeCell });
 }
 
 // Double-sided lightbox blade signs in the awning's colours: each face reads the right way round (BoxGeometry maps
@@ -134,7 +138,8 @@ function bladeMaterial() {
   const face = step(0.5, abs(normalLocal.z));
   const printed = Fn(() => {
     const u = uv();
-    const letters = texture(atlas, vec2(sign.x.add(u.x).div(STOREFRONTS.length), u.y)).a;
+    const column = sign.x.mod(BLADE_COLS), line = floor(sign.x.div(BLADE_COLS));
+    const letters = texture(atlas, vec2(column.add(u.x).div(BLADE_COLS), float(1).sub(line.add(float(1).sub(u.y)).div(BLADE_LINES)))).r;
     return mix(signColor, inkOn(signColor), letters);
   })().toVar();
   material.colorNode = mix(color(0x1a1b1d), printed, face);

@@ -126,7 +126,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
               let shop = shopCells.get(key);
               if (!shop) shopCells.set(key, (shop = { positions: [], normals: [], indices: [], walls: [], shops: [], bases: [] }));
               const shopWidth = width / units;
-              const { shop: id, seed: shopSeed, namePick, lit } = shopAt((run.x0 + run.x1) / 2, (run.z0 + run.z1) / 2);
+              const { shop: id, seed: shopSeed, namePick, lit } = shopAt((run.x0 + run.x1) / 2, (run.z0 + run.z1) / 2, record.shopNames);
               const o = shop.positions.length / 3;
               shop.positions.push(run.x0, sill, run.z0, run.x1, sill, run.z1, run.x0, bottom, run.z0, run.x1, bottom, run.z1);
               for (let k = 0; k < 4; k++) {

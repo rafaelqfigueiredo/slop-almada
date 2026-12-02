@@ -27,6 +27,14 @@ const HILL_CELL = 24;
 const FOOTER_RESERVE = 150;
 const SCALE_STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000];
 const ZOOM_STEP = 1.5;
+const PIN_HIT_RADIUS = 15;
+const PLACE_FOCUS_SCALE = 1.6;
+const LABEL_MIN_SCALE = 0.55;
+
+const PLACE_KINDS = {
+  landmark: 'Landmark', heritage: 'Heritage', museum: 'Museum', church: 'Church', park: 'Park', market: 'Market',
+  ferry: 'Ferry', viewpoint: 'Viewpoint', theatre: 'Theatre'
+};
 
 const tracePolygons = (path, polygons) => {
   for (const ring of polygons) {
@@ -36,11 +44,13 @@ const tracePolygons = (path, polygons) => {
 };
 
 class MapView {
-  constructor({ bounds, streets, buildings, trees, water, islands, green, places, player, heightAt, onTravel }) {
+  constructor({ bounds, streets, buildings, trees, water, islands, green, places, popularPlaces = [], player, heightAt, onTravel }) {
     this.bounds = bounds;
     this.streets = streets;
     this.trees = trees;
     this.places = places.filter((p) => p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ);
+    this.popularPlaces = popularPlaces.filter((p) => p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ);
+    this.selectedPlace = null;
     this.player = player;
     this.heightAt = heightAt;
     this.onTravel = onTravel;
@@ -62,6 +72,9 @@ class MapView {
     this.scaleLabel = document.getElementById('map-scale-label');
 
     this.paths = this.buildPaths({ buildings, water, islands, green });
+    this.placeList = document.getElementById('map-places-list');
+    this.placeToggle = document.getElementById('map-places-toggle');
+    this.buildPlaceList();
     this.bindControls();
   }
 
@@ -151,6 +164,7 @@ class MapView {
   }
 
   setWaypoint(point) {
+    if (!this.selectedPlace || !point || point.x !== this.selectedPlace.x || point.z !== this.selectedPlace.z) this.selectedPlace = null;
     this.waypoint = point ? { x: Math.max(this.bounds.minX, Math.min(this.bounds.maxX, point.x)), z: Math.max(this.bounds.minZ, Math.min(this.bounds.maxZ, point.z)) } : null;
     this.updateWaypointCard();
   }
@@ -161,11 +175,81 @@ class MapView {
     this.root.classList.toggle('has-waypoint', has);
     if (!has) {
       this.waypointText.textContent = 'Click the map to set a waypoint';
+      this.markSelectedInList();
       return;
     }
     const p = this.player().position;
     const metres = Math.hypot(this.waypoint.x - p.x, this.waypoint.z - p.z);
-    this.waypointText.textContent = `Waypoint set, ${metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres / 10) * 10} m`} away`;
+    const away = `${metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres / 10) * 10} m`} away`;
+    this.waypointText.textContent = this.selectedPlace ? `${this.selectedPlace.name}, ${away}` : `Waypoint set, ${away}`;
+    this.markSelectedInList();
+  }
+
+  selectPlace(place, { focus = false } = {}) {
+    this.selectedPlace = place;
+    this.setWaypoint({ x: place.x, z: place.z });
+    if (focus) {
+      this.view = { x: place.x, z: place.z, scale: Math.max(this.view.scale, this.fitScale() * PLACE_FOCUS_SCALE) };
+      this.clampView();
+      this.staticDirty = true;
+    }
+  }
+
+  placeAt(sx, sy) {
+    let best = null, bestDistance = PIN_HIT_RADIUS;
+    for (const place of this.popularPlaces) {
+      const [px, py] = this.toScreen(place.x, place.z);
+      const distance = Math.hypot(px - sx, py - sy);
+      if (distance <= bestDistance) { best = place; bestDistance = distance; }
+    }
+    return best;
+  }
+
+  buildPlaceList() {
+    if (!this.placeList) return;
+    this.placeItems = new Map();
+    for (const place of this.popularPlaces) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'map-place';
+      button.classList.toggle('is-top', place.top);
+      const rank = document.createElement('span');
+      rank.className = 'map-place-rank';
+      rank.textContent = String(place.rank);
+      const name = document.createElement('span');
+      name.className = 'map-place-name';
+      name.textContent = place.name;
+      const kind = document.createElement('span');
+      kind.className = 'map-place-kind';
+      kind.textContent = PLACE_KINDS[place.kind] ?? '';
+      button.append(rank, name, kind);
+      button.addEventListener('click', () => this.selectPlace(place, { focus: true }));
+      button.addEventListener('dblclick', () => this.travel());
+      item.append(button);
+      this.placeList.append(item);
+      this.placeItems.set(place, button);
+    }
+    document.getElementById('map-places-count').textContent = String(this.popularPlaces.length);
+    if (window.matchMedia('(max-width: 820px)').matches) {
+      this.placeToggle.setAttribute('aria-expanded', 'false');
+      this.placeList.parentElement.classList.add('is-collapsed');
+    }
+    this.placeToggle?.addEventListener('click', () => {
+      const open = this.placeToggle.getAttribute('aria-expanded') !== 'true';
+      this.placeToggle.setAttribute('aria-expanded', String(open));
+      this.placeList.parentElement.classList.toggle('is-collapsed', !open);
+    });
+  }
+
+  markSelectedInList() {
+    if (!this.placeItems) return;
+    for (const [place, button] of this.placeItems) {
+      const selected = place === this.selectedPlace;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-current', String(selected));
+      if (selected) button.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   travel() {
@@ -270,7 +354,9 @@ class MapView {
 
     canvas.addEventListener('dblclick', (e) => {
       const rect = canvas.getBoundingClientRect();
-      this.setWaypoint(this.toWorld(e.clientX - rect.left, e.clientY - rect.top));
+      const place = this.placeAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (place) this.selectPlace(place);
+      else this.setWaypoint(this.toWorld(e.clientX - rect.left, e.clientY - rect.top));
       this.travel();
     });
 
@@ -306,8 +392,10 @@ class MapView {
     const now = performance.now();
     const last = this.lastTap;
     this.lastTap = { sx, sy, at: now };
-    const point = this.toWorld(sx, sy);
-    this.setWaypoint(point);
+    const place = this.placeAt(sx, sy);
+    const point = place ? { x: place.x, z: place.z } : this.toWorld(sx, sy);
+    if (place) this.selectPlace(place);
+    else this.setWaypoint(point);
     const doubleTap = e.pointerType === 'touch' && last && now - last.at < DOUBLE_TAP_MS && Math.hypot(sx - last.sx, sy - last.sy) < DOUBLE_TAP_DISTANCE;
     if (doubleTap) this.travel();
   }
@@ -483,6 +571,52 @@ class MapView {
     ctx.restore();
   }
 
+  drawPopularPlaces(ctx) {
+    const { width, height } = this.size;
+    const visible = this.popularPlaces.map((place) => ({ place, at: this.toScreen(place.x, place.z) }))
+      .filter(({ at }) => at[0] > -20 && at[1] > -20 && at[0] < width + 20 && at[1] < height + 20);
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (const { place, at: [sx, sy] } of [...visible].reverse()) {
+      const selected = place === this.selectedPlace;
+      const radius = selected ? 6.5 : place.top ? 5.2 : 3.8;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = COLORS.casing;
+      ctx.fillStyle = place.top || selected ? COLORS.gold : '#d9cfb2';
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fill();
+      if (place.top || selected) {
+        ctx.strokeStyle = selected ? '#fff6dc' : COLORS.goldSoft;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, radius + 3.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.textBaseline = 'middle';
+    ctx.letterSpacing = '0.3px';
+    const taken = [];
+    const labelled = visible.filter(({ place }) => place === this.selectedPlace || place.top || this.view.scale >= LABEL_MIN_SCALE);
+    labelled.sort((a, b) => (b.place === this.selectedPlace) - (a.place === this.selectedPlace) || a.place.rank - b.place.rank);
+    for (const { place, at: [sx, sy] } of labelled) {
+      const selected = place === this.selectedPlace;
+      ctx.font = `${selected || place.top ? 700 : 600} 11.5px Inter, system-ui, sans-serif`;
+      const textWidth = ctx.measureText(place.name).width;
+      const rect = { x0: sx + 11, x1: sx + 11 + textWidth, y0: sy - 8, y1: sy + 8 };
+      if (!selected && taken.some((t) => rect.x0 < t.x1 + 4 && rect.x1 > t.x0 - 4 && rect.y0 < t.y1 && rect.y1 > t.y0)) continue;
+      taken.push(rect);
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = COLORS.casing;
+      ctx.strokeText(place.name, rect.x0, sy);
+      ctx.fillStyle = selected || place.top ? '#fff1c7' : '#f6ecca';
+      ctx.fillText(place.name, rect.x0, sy);
+    }
+    ctx.restore();
+  }
+
   drawWaypoint(ctx, time) {
     if (!this.waypoint) return;
     const [wx, wy] = this.toScreen(this.waypoint.x, this.waypoint.z);
@@ -570,6 +704,7 @@ class MapView {
     ctx.drawImage(this.staticLayer, 0, 0);
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     this.drawPlaces(ctx);
+    this.drawPopularPlaces(ctx);
     this.drawWaypoint(ctx, time);
     this.drawPlayer(ctx, time);
     this.updateScaleBar();

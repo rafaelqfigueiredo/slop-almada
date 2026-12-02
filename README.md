@@ -24,6 +24,17 @@ Then open http://localhost:8000.
   Drag to pan, scroll or pinch to zoom, click or tap to set a waypoint, then press T, use the Travel here button, or double-click to travel there.
   A waypoint inside a building or in the water moves to the nearest street.
   T also travels to the current waypoint when the map is closed.
+  The Popular places list on the map (and the pins on it) picks a well-known place as the waypoint, ready to travel to.
+
+## Popular places and shop names
+
+Floating name markers hang over the well-known places in the world, the best-ranked in gold and visible from further away.
+`js/places-geodata.js` ranks them by the number of Wikipedia languages that have an article on them (Wikidata sitelinks).
+They are OpenStreetMap features with a `wikidata` or `wikipedia` tag (attractions, museums, viewpoints, historic sites, churches, markets, ferry terminals, parks), plus a hand-picked list of Almada landmarks in `tools/build-places.mjs`.
+The sitelink counts are fetched once at bake time from the Wikidata API and committed, the game never calls it.
+
+The shop signs and awnings carry the real names of the OpenStreetMap shops, cafes, restaurants and services in `js/shop-geodata.js`.
+Each name goes to the nearest storefront of the building it lies in (`js/shop-assignment.js`), long names are shortened or wrapped to fit (`js/name-fit.js`), and storefronts without a real name keep a generic sign.
 
 ## The ground
 
@@ -64,6 +75,8 @@ node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.
 node tools/build-osm-streets.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-terrain.mjs --bbox 38.6675,-9.1785,38.6945,-9.1395 --origin 38.6836,-9.1535 --bearing 0 --step 8
 node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-places.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-shops.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 ```
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
@@ -71,9 +84,10 @@ The second writes `js/street-geodata.*`: the street ways with their pedestrian, 
 It runs a second Overpass query for the paved areas and the shoreline, cached next to the others.
 The third writes `js/terrain-geodata.*`, a height grid every 8 m, padded by about 50 m so no building hangs over its edge.
 The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
+The fifth writes `js/places-geodata.js`, the ranked popular places, and the sixth `js/shop-geodata.js`, the shop names.
 Facade colours, azulejo tiling and details are chosen per building from its position, not from its construction year.
 
-The OpenStreetMap downloads are split into tiles of about 1.5 km, and every raw response is cached in `~/.cache/slop-almada`, along with the elevation tiles, so reruns work offline.
+The OpenStreetMap downloads are split into tiles of about 1.5 km, and every raw response is cached in `~/.cache/slop-almada`, along with the elevation tiles and the Wikidata answers, so reruns work offline.
 Set `SLOP_ALMADA_CACHE` to use another directory.
 
 ## Credits
@@ -81,4 +95,5 @@ Set `SLOP_ALMADA_CACHE` to use another directory.
 - Based on [mrdoob/slop-newyork](https://github.com/mrdoob/slop-newyork), MIT licensed.
 - [three.js](https://threejs.org).
 - Map data (c) OpenStreetMap contributors, available under the ODbL.
+- Sitelink counts for ranking the popular places from [Wikidata](https://www.wikidata.org), available under CC0.
 - Elevation from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Terrarium encoding), which combine SRTM, NASADEM and national datasets, see the [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).

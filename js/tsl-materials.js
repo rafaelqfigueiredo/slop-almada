@@ -1,4 +1,7 @@
 import * as THREE from 'three/webgpu';
+import { fitName } from './name-fit.js';
+import { TOTAL_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
+import { createLabelAtlas } from './label-atlas.js';
 import {
   Fn,
   float,
@@ -580,35 +583,38 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
   };
 }
 
-// The shops: the name on their sign bands and awnings (a 64 px row each of the label atlas, white on clear) and the
-// word on their blade signs (js/storefront-details.js)
-const STOREFRONTS = [
-  ['MERCEARIA', 'MERCEARIA'], ['CAFÉ', 'CAFÉ'], ['LIVRARIA', 'LIVROS'], ['PASTELARIA', 'PASTÉIS'],
-  ['LAVANDARIA', 'LAVAGEM'], ['FLORISTA', 'FLORES'], ['FERRAGENS', 'FERRAGENS'], ['TASCA', 'TASCA'],
-  ['CABELEIREIRO', 'CABELOS'], ['ADEGA', 'VINHOS'], ['FARMÁCIA', 'FARMÁCIA'], ['PADARIA', 'PADARIA'],
-  ['PAPELARIA', 'PAPEL'], ['ÓPTICA', 'ÓPTICA'], ['SAPATARIA', 'SAPATOS'], ['MARISQUEIRA', 'MARISCO']
-].map(([name, blade]) => ({ name, blade }));
+// The shops: the name on their sign bands and awnings, one cell per name in a grid atlas (white on clear). Rows 0 to
+// 15 are the generic shops, the rest the real names matched to storefronts (shop-names.js); the blade signs' words come
+// from the same rows (js/storefront-details.js)
+const LABEL_COLS = 8, LABEL_CELL = { w: 384, h: 48 };
+const LABEL_LINES = TOTAL_ROWS / LABEL_COLS;
 let _storefrontSignTexture;
 
-function getStorefrontSignTexture() {
-  if (_storefrontSignTexture) return _storefrontSignTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 64 * STOREFRONTS.length;
-  const ctx = canvas.getContext('2d');
+function drawStorefrontLabel(ctx, row) {
+  const { name } = shopNameAtRow(row);
+  const { w, h } = LABEL_CELL;
   ctx.fillStyle = '#fff';
-  ctx.font = '700 32px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  STOREFRONTS.forEach(({ name }, i) => ctx.fillText(name, 256, i * 64 + 32, 464));
-  _storefrontSignTexture = new THREE.CanvasTexture(canvas);
+  ctx.font = `700 ${h / 2}px sans-serif`;
+  const fit = fitName(name, (text) => ctx.measureText(text).width, { maxWidth: w * 0.9 });
+  const size = h / 2 * fit.scale;
+  ctx.font = `700 ${Math.round(size)}px sans-serif`;
+  fit.lines.forEach((line, i) => ctx.fillText(line, w / 2, h / 2 + (i - (fit.lines.length - 1) / 2) * size * 1.05, w * 0.94));
+}
+
+function getStorefrontSignTexture() {
+  if (!_storefrontSignTexture) {
+    _storefrontSignTexture = createLabelAtlas({ cols: LABEL_COLS, lines: LABEL_LINES, cellW: LABEL_CELL.w, cellH: LABEL_CELL.h,
+      rows: registeredRows(), drawCell: drawStorefrontLabel });
+  }
   return _storefrontSignTexture;
 }
 
 // The shop name in `row` of the label atlas, at u (0..1 left to right) and v (0..1 down the letters)
 function storefrontLabel(row, u, v) {
-  const rows = STOREFRONTS.length;
-  return texture(getStorefrontSignTexture(), vec2(u.clamp(0, 1), float(1).sub(row.add(v.clamp(0, 1)).div(rows))));
+  const column = row.mod(LABEL_COLS), line = floor(row.div(LABEL_COLS));
+  return texture(getStorefrontSignTexture(), vec2(column.add(u.clamp(0, 1)).div(LABEL_COLS), float(1).sub(line.add(v.clamp(0, 1)).div(LABEL_LINES))));
 }
 
 // Shop signs, backlit awnings and the lights under them come on with the evening: 0 by day and at golden hour (an
@@ -704,13 +710,13 @@ function storefront(wall, shop, y) {
       const textW = min(min(signTop.sub(3.09), 0.62).mul(8), width.mul(0.82));
       const textH = textW.div(8);
       const signUV = vec2(x.sub(width.mul(0.5)).div(textW).add(0.5), y.sub(signTop.add(2.99).mul(0.5)).div(textH).add(0.5));
-      const signLod = log2(max(fw.x.mul(512).div(textW), fw.y.mul(64).div(textH)));
+      const signLod = log2(max(fw.x.mul(LABEL_CELL.w).div(textW), fw.y.mul(LABEL_CELL.h).div(textH)));
       const signMask = band(signUV.x, 0, 1, fw.x.div(textW))
         .mul(band(signUV.y, 0, 1, fw.y.div(textH))).mul(float(1).sub(smoothstep(4, 6, signLod))).mul(lettered);
       const signInk = float(0).toVar();
       If(signMask.greaterThan(0.001), () => {
-        const row = floor(shop.y.mul(STOREFRONTS.length));
-        signInk.assign(storefrontLabel(row, signUV.x, float(1).sub(signUV.y)).level(signLod.clamp(0, 5)).a.mul(signMask));
+        const row = floor(shop.y.mul(TOTAL_ROWS));
+        signInk.assign(storefrontLabel(row, signUV.x, float(1).sub(signUV.y)).level(signLod.clamp(0, 5)).r.mul(signMask));
       });
 
       // Granite speckle and tile grout under the windows, averaged away before they get smaller than a pixel
@@ -2139,7 +2145,6 @@ export {
   cityUniforms,
   WALL_KINDS,
   filteredPulse,
-  STOREFRONTS,
   storefrontLabel,
   SHOP_NIGHT,
   shopNightFactor,
