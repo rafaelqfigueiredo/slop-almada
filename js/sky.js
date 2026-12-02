@@ -64,7 +64,7 @@ function createNightSky({ moonDir, starRotation, starVisibility, moonVisibility 
     const surface = mix(float(0.62), float(1.0), maria).add(craters).mul(limb.mul(0.25).add(0.75));
     const disc = float(1).sub(smoothstep(float(MOON_ANGULAR_RADIUS * 0.93), float(MOON_ANGULAR_RADIUS), angle));
     const halo = pow(max(alongMoon, 0.0), 900.0).mul(0.05).add(pow(max(alongMoon, 0.0), 80.0).mul(0.012));
-    const moon = vec3(1.0, 0.97, 0.88).mul(disc.mul(surface).mul(5.0).add(halo));
+    const moon = vec3(1.0, 0.97, 0.88).mul(disc.mul(surface).mul(2.0).add(halo));
     const aboveHorizon = smoothstep(-0.02, 0.04, viewDir.y);
 
     return stars.add(fieldGlow).mul(starVisibility).mul(horizon).add(moon.mul(moonVisibility).mul(aboveHorizon));
