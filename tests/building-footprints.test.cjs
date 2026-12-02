@@ -39,12 +39,14 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foundations.js'), 'utf8'));
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
-    './building-collision.js': collision, './building-details.js': details }
+    './building-collision.js': collision, './building-details.js': details,
+    './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
@@ -73,7 +75,7 @@ test('arbitrary wall angles preserve dimensions, outward normals and facade attr
     const b = attrs.position.array.slice((i + 1) * 3, (i + 1) * 3 + 3);
     const n = attrs.normal.array.slice(i * 3, i * 3 + 3);
     close(Math.hypot(b[0] - a[0], b[2] - a[2]), 10);
-    close(a[1], 0.22);
+    close(a[1], -0.2);
     close(attrs.position.array[(i + 2) * 3 + 1], 60.22);
     assert.ok(n[0] * (a[0] - cx) + n[2] * (a[2] - cz) > 0, 'wall normal faces outside');
     const axis = Math.abs(n[0]) >= Math.abs(n[2]) ? 2 : 0;
@@ -81,7 +83,7 @@ test('arbitrary wall angles preserve dimensions, outward normals and facade attr
     assert.ok((b[axis] - a[axis]) * (u1 - u0) > 0, 'window U follows the interior-map tangent');
     for (let j = i; j < i + 4; j++) {
       [10, 60, 60, 123.7].forEach((v, k) => close(attrs.box.array[j * 4 + k], v));
-      close(attrs.facadeWall.array[j * 3 + 1], j < i + 2 ? 60 : 0);
+      close(attrs.facadeWall.array[j * 3 + 1], j < i + 2 ? 60.42 : 0);
     }
   }
   assert.equal(mesh.geometry.index.length, 30, 'eight wall triangles and two roof triangles share one mesh');
@@ -205,11 +207,15 @@ test('shop walls draw their ground floor with the storefront material, read left
   // four, which end at its own storey height
   assert.equal(shop.position.array.length / 3, 28);
   close(shop.position.array[14 * 3 + 1], 3.5);
-  for (let w = 0; w < 4; w++) {
-    const kind = facade.facadeWall.array[w * 12 + 2], bottom = facade.position.array[w * 12 + 1];
-    close(bottom, kind === 0 ? 3.8 : 0.22);
-    close(facade.facadeWall.array[w * 12 + 1], 60.22 - bottom);
+  const faces = [];
+  for (let i = 0; i < 4 * 8; i += 4) {
+    const bottom = facade.position.array[i * 3 + 1];
+    faces.push({ kind: facade.facadeWall.array[i * 3 + 2], bottom });
+    const reach = facade.facadeWall.array[i * 3 + 1];
+    close(reach, reach < 1 ? 0.42 : 60.22 - bottom);
   }
+  assert.equal(faces.filter(f => f.kind === 0 && Math.abs(f.bottom - 3.8) < 1e-5).length, 3, 'shop walls start above their storefronts');
+  assert.ok(faces.filter(f => Math.abs(f.bottom + 0.2) < 1e-5 && f.kind !== 0).length >= 2, 'other walls reach down to their foundations');
   for (let q = 0; q < 3; q++) {
     const v = (k) => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
     close(v(0)[1], 0.22);

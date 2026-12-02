@@ -30,6 +30,7 @@ Then open http://localhost:8000.
 The game walks on real terrain.
 `js/terrain.js` is the one place that knows the ground: `groundHeight(x, z)` gives the height in metres above sea level, and `isWater(x, z)`, `isWalkable(x, z)`, `groundSlope(x, z)` and `lowestGroundUnder(polygons)` answer the rest.
 The terrain mesh, the street ribbons, the buildings, the trees, the camera and the player all read it.
+Buildings stand on the ground without digging it: `js/building-foundations.js` cuts each wall into runs that start their storeys on their own ground (shop fronts on the pavement), with a foundation skirt reaching down to the lowest ground under the run.
 Land at sea level is the Tagus, drawn as a water plane, and the shoreline and slopes steeper than about 24 degrees stop the player.
 
 ## Pigeons

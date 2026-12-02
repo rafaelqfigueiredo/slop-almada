@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
 import { polygonContains } from './building-collision.js';
 import { shopsAlong, shopAt } from './building-details.js';
+import { groundHeight } from './terrain.js';
+import { wallRuns, maxRiseOf } from './building-foundations.js';
 
 function partyWallHeight(record, a, b, neighbours) {
   const dx = b.x - a.x, dz = b.y - a.y, length = Math.hypot(dx, dz);
@@ -91,7 +93,6 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const dx = b.x - a.x, dz = b.y - a.y, width = Math.hypot(dx, dz);
             if (width === 0) continue;
             const nx = -dz / width, nz = dx / width;
-            const offset = cell.positions.length / 3;
             const adjacentHeight = !i && neighbours.length ? partyWallHeight(record, a, b, neighbours) : 0;
             const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
               : record.storefronts ? WALL_KINDS.shop : WALL_KINDS.front;
@@ -99,37 +100,43 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
             const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > groundFloor;
-            const bottom = shopFront ? groundFloor : 0.22;
-            cell.positions.push(a.x, bottom + base, a.y, b.x, bottom + base, b.y, a.x, top + base, a.y, b.x, top + base, b.y);
-            for (let k = 0; k < 4; k++) {
-              cell.normals.push(nx, 0, nz);
-              cell.bases.push(base);
-              // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
-              cell.boxes.push(width, height, exposedHeight, seed);
-              cell.walls.push(reverse ? 1 - k % 2 : k % 2, k < 2 ? top - bottom : 0, kind);
-              cell.paints.push(...paintVertex);
-            }
-            cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
-            if (shopFront) {
+            const maxRise = Number.isFinite(groundFloor) ? maxRiseOf(height, groundFloor) : 0;
+            const units = shopFront ? shopsAlong(width) : 0;
+            const addFace = (run, from, to, faceKind, origin, wallHeight) => {
+              const offset = cell.positions.length / 3;
+              cell.positions.push(run.x0, from, run.z0, run.x1, from, run.z1, run.x0, to, run.z0, run.x1, to, run.z1);
+              for (let k = 0; k < 4; k++) {
+                cell.normals.push(nx, 0, nz);
+                cell.bases.push(origin);
+                // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
+                cell.boxes.push(width, wallHeight, adjacentHeight ? exposedHeight : wallHeight, seed);
+                const along = k % 2 ? run.t1 : run.t0;
+                cell.walls.push(reverse ? 1 - along : along, k < 2 ? to - from : 0, faceKind);
+                cell.paints.push(...paintVertex);
+              }
+              cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
+            };
+            for (const run of wallRuns(groundHeight, a.x, a.y, b.x, b.y, { base, maxRise, units })) {
+              const rise = run.origin - base;
+              const bottom = shopFront ? run.origin + groundFloor : run.floor;
+              addFace(run, bottom, top + base, kind, run.origin, height - rise);
+              if (!shopFront) continue;
+              const sill = run.origin + 0.22;
+              if (sill - run.floor > 0.02) addFace(run, run.floor, sill, WALL_KINDS.front, run.origin, height - rise);
               let shop = shopCells.get(key);
               if (!shop) shopCells.set(key, (shop = { positions: [], normals: [], indices: [], walls: [], shops: [], bases: [] }));
-              // One quad per shop, from a to b: left to right seen from the street
-              const units = shopsAlong(width), shopWidth = width / units;
-              for (let u = 0; u < units; u++) {
-                const x0 = a.x + dx * u / units, z0 = a.y + dz * u / units;
-                const x1 = a.x + dx * (u + 1) / units, z1 = a.y + dz * (u + 1) / units;
-                const { shop: id, seed: shopSeed, namePick, lit } = shopAt((x0 + x1) / 2, (z0 + z1) / 2);
-                const o = shop.positions.length / 3;
-                shop.positions.push(x0, 0.22 + base, z0, x1, 0.22 + base, z1, x0, bottom + base, z0, x1, bottom + base, z1);
-                for (let k = 0; k < 4; k++) {
-                  shop.normals.push(nx, 0, nz);
-                  shop.bases.push(base);
-                  // Metres from the shop's left end, its width and the top of its front; who keeps it
-                  shop.walls.push(k % 2 ? shopWidth : 0, shopWidth, bottom);
-                  shop.shops.push(shopSeed, namePick, lit ? 1 : 0, awningShops.has(id) ? 1 : 0);
-                }
-                shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+              const shopWidth = width / units;
+              const { shop: id, seed: shopSeed, namePick, lit } = shopAt((run.x0 + run.x1) / 2, (run.z0 + run.z1) / 2);
+              const o = shop.positions.length / 3;
+              shop.positions.push(run.x0, sill, run.z0, run.x1, sill, run.z1, run.x0, bottom, run.z0, run.x1, bottom, run.z1);
+              for (let k = 0; k < 4; k++) {
+                shop.normals.push(nx, 0, nz);
+                shop.bases.push(run.origin);
+                // Metres from the shop's left end, its width and the top of its front; who keeps it
+                shop.walls.push(k % 2 ? shopWidth : 0, shopWidth, groundFloor);
+                shop.shops.push(shopSeed, namePick, lit ? 1 : 0, awningShops.has(id) ? 1 : 0);
               }
+              shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
             }
           }
         });

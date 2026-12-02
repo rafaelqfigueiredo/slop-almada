@@ -5,8 +5,9 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const foundations = loadModule(readFileSync(join(__dirname, '../js/building-foundations.js'), 'utf8'));
 const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations }
 });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);

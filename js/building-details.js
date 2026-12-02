@@ -1,4 +1,6 @@
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
+import { groundHeight } from './terrain.js';
+import { runOrigin, maxRiseOf } from './building-foundations.js';
 
 // Shop walls split into equal shops of about 7.5 m: building-footprints.js draws each with the storefront material,
 // and the awnings hang on the same shops
@@ -122,8 +124,10 @@ function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
       if (!b.storefronts) continue;
       // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
       const w = AWNING_PROJECTION;
+      const tx = -e.nz * unit / 2, tz = e.nx * unit / 2;
+      const origin = runOrigin(groundHeight, x - tx, z - tz, x + tx, z + tz, baseY, maxRiseOf(b.height, groundFloor));
       const item = {
-        x: x + e.nx * w / 2, y: groundFloor - 0.05 + baseY, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
+        x: x + e.nx * w / 2, y: groundFloor - 0.05 + origin, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
         colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
         // Half of them also hang a projecting blade sign at one end of the shop
         blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0

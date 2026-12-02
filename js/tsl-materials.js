@@ -571,7 +571,8 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
     partial = float(1.0).sub(whole).mul(wall);
     coping = float(1.0).sub(step(0.32, fromTop)).mul(wall);
   }
-  const solid = max(max(inPier.mul(float(1.0).sub(isGroundFloor)), blank), max(partial, baseWall));
+  const belowGrade = float(1.0).sub(step(0.0, gridV)).mul(wall);
+  const solid = max(max(inPier.mul(float(1.0).sub(isGroundFloor)), max(blank, belowGrade)), max(partial, baseWall));
   return {
     isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone,
     wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, partial, coping, kind, inPier,
