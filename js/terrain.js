@@ -3,7 +3,7 @@ import { STREETS } from './street-geodata.js';
 import { conditionStreets } from './terrain-conditioning.js';
 import { createStairIndex } from './stairs.js';
 
-// The ground of the whole game: one height field baked from open elevation data (tools/build-terrain.mjs). The terrain
+// The ground of the whole game: one height field baked from the DGT LiDAR terrain model (tools/build-terrain.mjs). The terrain
 // mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
 
 const WATER_LEVEL = 0;
@@ -11,11 +11,9 @@ const SEABED = -0.6;
 const SHORE_HEIGHT = 0.25;
 const WALKABLE_MARGIN = 0.1;
 const MAX_WALKABLE_SLOPE = 0.45;
-const RELIEF_SCALE = 0.7;
 
 const RAW_GROUND = /[?&]raw\b/.test(globalThis.location?.search ?? '');
-const scaledGrid = { ...SOURCE_GRID, heights: Float32Array.from(SOURCE_GRID.heights, (h) => (h > SHORE_HEIGHT ? SHORE_HEIGHT + (h - SHORE_HEIGHT) * RELIEF_SCALE : h)) };
-const TERRAIN_GRID = RAW_GROUND ? SOURCE_GRID : { ...scaledGrid, heights: conditionStreets(scaledGrid, STREETS) };
+const TERRAIN_GRID = RAW_GROUND ? SOURCE_GRID : { ...SOURCE_GRID, heights: conditionStreets(SOURCE_GRID, STREETS) };
 
 const STAIRS = createStairIndex(STREETS);
 

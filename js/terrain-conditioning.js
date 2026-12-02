@@ -3,7 +3,6 @@ const SMOOTHING_WINDOW = 52;
 const FADE_DISTANCE = 10;
 const FULL_PULL_MARGIN = 2;
 const MIN_LAND_HEIGHT = 0.4;
-const MAX_STREET_GRADE = 0.085;
 
 function sampleAlong(points, spacing) {
   const lengths = [0];
@@ -35,16 +34,6 @@ function smoothProfile(values, spacing = SAMPLE_SPACING, window = SMOOTHING_WIND
   });
 }
 
-function limitGrade(values, spacing = SAMPLE_SPACING, maxGrade = MAX_STREET_GRADE) {
-  const step = spacing * maxGrade;
-  const limited = [...values];
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 1; i < limited.length; i++) limited[i] = Math.max(limited[i - 1] - step, Math.min(limited[i - 1] + step, limited[i]));
-    for (let i = limited.length - 2; i >= 0; i--) limited[i] = Math.max(limited[i + 1] - step, Math.min(limited[i + 1] + step, limited[i]));
-  }
-  return limited;
-}
-
 function sampleHeight(grid, heights, x, z) {
   const gx = Math.min(grid.cols - 1.0001, Math.max(0, (x - grid.minX) / grid.step));
   const gz = Math.min(grid.rows - 1.0001, Math.max(0, (z - grid.minZ) / grid.step));
@@ -57,7 +46,7 @@ function sampleHeight(grid, heights, x, z) {
 function streetProfile(grid, heights, street) {
   const samples = sampleAlong(street.points, SAMPLE_SPACING);
   const raw = samples.map((s) => Math.max(MIN_LAND_HEIGHT, sampleHeight(grid, heights, s.x, s.z)));
-  const smooth = limitGrade(smoothProfile(raw));
+  const smooth = smoothProfile(raw);
   return samples.map((s, i) => ({ x: s.x, z: s.z, height: smooth[i] }));
 }
 
