@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, positionWorld, float, vec2, vec3, floor, fract, abs, sin, dot, min, mix, smoothstep, length, fwidth } from 'three/tsl';
+import { Fn, attribute, positionWorld, positionView, normalView, float, vec2, vec3, floor, fract, abs, sin, dot, min, mix, smoothstep, length, fwidth } from 'three/tsl';
+import { cityUniforms } from './tsl-materials.js';
 
 const STONE = 0.05;
 const LIMESTONE = [0.38, 0.37, 0.34];
@@ -65,12 +66,35 @@ const settsBlack = Fn(([p, pixel]) => {
   return mix(float(BLACK_SHARE.setts), dark, detailFade(pixel, 0.025, 0.065));
 });
 
+const stoneHeight = Fn(([p, pixel]) => {
+  const q = vec2(p).div(STONE).toVar();
+  const shifted = vec2(q.x.add(floor(q.y).mul(0.5)), q.y);
+  const local = fract(shifted);
+  const edge = min(min(local.x, float(1).sub(local.x)), min(local.y, float(1).sub(local.y)));
+  const dome = smoothstep(0.0, 0.3, edge).mul(0.0025);
+  return mix(float(0.0012), dome.add(hash21(floor(shifted)).mul(0.0008)), detailFade(pixel, 0.02, 0.05));
+});
+
+const bumpedNormal = Fn(([height]) => {
+  const dpdx = positionView.dFdx();
+  const dpdy = positionView.dFdy();
+  const r1 = dpdy.cross(normalView);
+  const r2 = normalView.cross(dpdx);
+  const det = dpdx.dot(r1);
+  const grad = det.sign().mul(height.dFdx().mul(r1).add(height.dFdy().mul(r2)));
+  return det.abs().mul(normalView).sub(grad).normalize();
+});
+
 function calcadaMaterial(blackNode) {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0 });
   const pixel = pixelFootprint();
   const p = positionWorld.xz;
   const limestone = vec3(...LIMESTONE), basalt = vec3(...BASALT);
   material.colorNode = mix(limestone, basalt, blackNode(p, pixel)).mul(stoneShade(p, pixel));
+  const height = float(stoneHeight(p, pixel)).toVar();
+  material.normalNode = bumpedNormal(height);
+  const polish = smoothstep(0.0, 0.003, height).mul(detailFade(pixel, 0.02, 0.05));
+  material.roughnessNode = mix(float(0.86), float(0.5), polish.mul(cityUniforms.uRoadWetness.mul(1.6).add(0.12).min(0.85)));
   material.polygonOffset = true;
   material.polygonOffsetFactor = -2;
   material.polygonOffsetUnits = -2;

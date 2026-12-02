@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, float, sin, cos, time, positionWorld, positionView, normalView } from 'three/tsl';
+import { Fn, float, vec3, sin, mix, smoothstep, time, positionWorld, positionView, normalView } from 'three/tsl';
 import { WORLD_BOUNDS } from './world-config.js';
 import { WATER_LEVEL } from './terrain.js';
 
@@ -8,17 +8,28 @@ import { WATER_LEVEL } from './terrain.js';
 
 const WATER_MARGIN = 6000;
 
-const rippleHeight = Fn(() => {
-  const p = positionWorld.xz;
-  return sin(p.x.mul(0.31).add(p.y.mul(0.17)).add(time.mul(0.9))).mul(0.5)
-    .add(sin(p.x.mul(0.83).sub(p.y.mul(0.41)).add(time.mul(1.7))).mul(0.3))
-    .add(cos(p.y.mul(0.27).sub(p.x.mul(0.12)).sub(time.mul(1.3))).mul(0.4))
-    .mul(0.05);
+const WAVES = [
+  { dir: [0.92, 0.39], length: 38, amplitude: 0.16, speed: 0.55 },
+  { dir: [-0.41, 0.91], length: 17, amplitude: 0.08, speed: 0.8 },
+  { dir: [0.68, -0.73], length: 7.5, amplitude: 0.035, speed: 1.2 },
+  { dir: [-0.97, -0.24], length: 3.1, amplitude: 0.014, speed: 1.7 }
+];
+
+const rippleHeight = Fn(([p, fade]) => {
+  const h = float(0).toVar();
+  WAVES.forEach((w, i) => {
+    const k = (Math.PI * 2) / w.length;
+    const detail = i < 2 ? float(1) : fade;
+    h.addAssign(sin(p.x.mul(w.dir[0] * k).add(p.y.mul(w.dir[1] * k)).add(time.mul(w.speed * Math.sqrt(k * 9.8))).add(i * 1.7)).mul(w.amplitude).mul(detail));
+  });
+  return h;
 });
 
-// Hardware-derivative bump mapping of the ripples on the view-space normal
+const waterDistance = () => positionView.z.negate();
+const detailFadeWithDistance = () => float(1).sub(smoothstep(60.0, 260.0, waterDistance()));
+
 const rippledNormal = Fn(() => {
-  const h = float(rippleHeight()).toVar();
+  const h = float(rippleHeight(positionWorld.xz, detailFadeWithDistance())).toVar();
   const dpdx = positionView.dFdx();
   const dpdy = positionView.dFdy();
   const r1 = dpdy.cross(normalView);
@@ -28,9 +39,16 @@ const rippledNormal = Fn(() => {
   return det.abs().mul(normalView).sub(grad).normalize();
 });
 
+const WATER_DEEP = new THREE.Color(0x0d3a4d);
+const WATER_SHALLOW = new THREE.Color(0x3d8a8f);
+
 function createWaterMaterial() {
-  const material = new THREE.MeshStandardNodeMaterial({ color: 0x35697a, roughness: 0.14, metalness: 0.0 });
+  const material = new THREE.MeshStandardNodeMaterial({ color: WATER_DEEP, roughness: 0.06, metalness: 0.001 });
   material.normalNode = rippledNormal();
+  const facing = normalView.dot(positionView.normalize().negate()).clamp(0, 1);
+  const tint = mix(vec3(WATER_SHALLOW.r, WATER_SHALLOW.g, WATER_SHALLOW.b), vec3(WATER_DEEP.r, WATER_DEEP.g, WATER_DEEP.b), smoothstep(0.25, 0.9, facing));
+  material.colorNode = tint;
+  material.roughnessNode = mix(float(0.05), float(0.22), smoothstep(150.0, 900.0, waterDistance()));
   return material;
 }
 
