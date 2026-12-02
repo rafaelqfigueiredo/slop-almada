@@ -1563,6 +1563,7 @@ class PersonRig {
     this.landVel = 0;
     this.landRoll = 0; // forefoot-to-heel cushion roll on standing/walking landings
     this.headTurn = 0; // the head leads into turns
+    this.gaze = 0; // extra head yaw to look at something (rad, + to the left)
     this.bank = 0; // lean into the turn (rad, + to the right)
     this.lean = 0; // standing weight: +1 on the left leg .. -1 on the right
     this.leanTarget = 0;
@@ -2549,7 +2550,7 @@ class PersonRig {
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
     const look = Math.sin(this.time * 0.37 + this.seed) * 0.22 * idle * idle;
     const headPitch = 0.015 * idle - 0.02 * run * (1 - this.back) - 0.16 * prepSquat - 0.04 * airB * clamp01(vyNorm) - 0.38 * landNorm;
-    qY(_qa, yaw + this.headTurn + look).multiply(qX(_q, headPitch));
+    qY(_qa, yaw + this.headTurn + look + this.gaze).multiply(qX(_q, headPitch));
     this.writeBone(BONE.HEAD, _qa, this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v));
 
     // Arms: relaxed symmetric pendulum in walk; energetic "cheek-to-hip-pocket" pump in run; backswing -> upward punch

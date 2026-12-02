@@ -28,6 +28,8 @@ import { LightingSystem } from './lighting.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 import { createPigeons } from './pigeons.js';
+import { createCrowd } from './crowd.js';
+import { SHOPS } from './shop-geodata.js';
 import { groundHeight, isWater, isWalkable } from './terrain.js';
 
 // Application setup, shader warm-up and frame loop.
@@ -166,6 +168,7 @@ async function initApp() {
   });
   const tram = new TramSystem({ scene, streets: STREETS, heightAt: groundHeight, audio: audioSystem });
   controllerManager.movingObstacles.push(tram);
+  const crowd = createCrowd(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable, shops: SHOPS, places: PLACES, tram });
   markInit('controllers');
 
   // Static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters (scene-culling.js)
@@ -615,6 +618,7 @@ async function initApp() {
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     trees.update(cameraSystem.camera);
     pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer());
+    crowd.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer(), lightingSystem.activePresetId);
     lightingSystem.update(cameraSystem.currentPos);
     colorGrade.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
