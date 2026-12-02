@@ -10,7 +10,12 @@ const heights = Float32Array.from({ length: cols * rows }, (_, i) => {
   return c === 0 ? 0 : 5 + r;
 });
 const terrain = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'utf8'), {
-  imports: { './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12, heights } } }
+  imports: {
+    './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12, heights } },
+    './street-geodata.js': { STREETS: [] },
+    './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
+    './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
+  }
 });
 
 test('ground height follows the grid triangles and clamps outside it', () => {
@@ -28,8 +33,13 @@ test('land below sea level is water and cannot be walked on', () => {
 
 test('slopes too steep to climb are not walkable', () => {
   const steep = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'utf8'), {
-    imports: { './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12,
-      heights: Float32Array.from({ length: cols * rows }, (_, i) => 5 + (i % cols) * 6) } } }
+    imports: {
+      './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12,
+        heights: Float32Array.from({ length: cols * rows }, (_, i) => 5 + (i % cols) * 6) } },
+      './street-geodata.js': { STREETS: [] },
+      './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
+    './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
+    }
   });
   assert.ok(steep.groundSlope(0, 0) > steep.MAX_WALKABLE_SLOPE);
   assert.equal(steep.isWalkable(0, 0), false);

@@ -1,7 +1,11 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionWorld, sin, floor, fract, dot, vec2, vec3 } from 'three/tsl';
 import { createRoadSurfaceMaterial } from './tsl-materials.js';
-import { STREETS } from './street-geodata.js';
+import { createSettsMaterial, createWavesMaterial, createMosaicMaterial } from './calcada-materials.js';
+import { pavedAreaGeometry, outsidePavedAreas, insidePavedArea } from './paved-areas.js';
+import { stairGeometry } from './stair-mesh.js';
+import { isFlight } from './stairs.js';
+import { STREETS, PAVED_AREAS } from './street-geodata.js';
 import { TERRAIN_GRID, groundHeight, groundSlope } from './terrain.js';
 
 // The terrain, with the surveyed streets draped over it as ribbons.
@@ -10,6 +14,8 @@ const APRON = 4000;
 const CHUNK_CELLS = 32;
 const ROAD_HEIGHT = 0.06;
 const PEDESTRIAN_HEIGHT = 0.04;
+const PAVING_MATERIALS = [createSettsMaterial, createMosaicMaterial, createWavesMaterial];
+const PAVING_NAMES = ['SettsAreas', 'MosaicAreas', 'WaveAreas'];
 const MAX_MITER = 2.2;
 const RIBBON_STEP = 3;
 const FLAT_COLOR = new THREE.Color(0x9c9382);
@@ -135,11 +141,32 @@ function buildGround(scene) {
   buildTerrain(group);
 
   const pavingMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xd8d2c4, roughness: 0.9, metalness: 0 });
-  const paved = STREETS.filter((s) => s.pedestrian);
-  const roads = STREETS.filter((s) => !s.pedestrian);
+  const middleOf = ({ points }) => points[Math.floor(points.length / 2)];
+  const flights = STREETS.filter((s) => s.steps && isFlight(s.points, groundHeight) && !insidePavedArea(PAVED_AREAS, ...middleOf(s)));
+  const walkable = STREETS.filter((s) => !flights.includes(s)).flatMap((s) => outsidePavedAreas(s, PAVED_AREAS));
+  const settsStreets = walkable.filter((s) => s.calcada);
+  const footways = walkable.filter((s) => s.pedestrian && !s.calcada);
+  const roads = walkable.filter((s) => !s.pedestrian);
   const bySize = (a, b) => b.width - a.width;
-  group.add(ribbonMesh(paved.sort(bySize), () => PEDESTRIAN_HEIGHT, pavingMaterial, 'PedestrianStreets'));
+  group.add(ribbonMesh(footways.sort(bySize), () => PEDESTRIAN_HEIGHT, pavingMaterial, 'Footways'));
+  group.add(ribbonMesh(settsStreets.sort(bySize), () => PEDESTRIAN_HEIGHT, createSettsMaterial(), 'PedestrianStreets'));
   group.add(ribbonMesh(roads.sort(bySize), () => ROAD_HEIGHT, createRoadSurfaceMaterial(), 'Streets'));
+
+  PAVING_MATERIALS.forEach((createMaterial, paving) => {
+    const areas = PAVED_AREAS.filter((a) => a.paving === paving);
+    if (!areas.length) return;
+    const mesh = new THREE.Mesh(pavedAreaGeometry(areas), createMaterial());
+    mesh.name = PAVING_NAMES[paving];
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  });
+
+  const stairMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
+  const stairs = new THREE.Mesh(stairGeometry(flights, groundHeight), stairMaterial);
+  stairs.name = 'Stairs';
+  stairs.receiveShadow = true;
+  stairs.castShadow = true;
+  group.add(stairs);
 
   scene.add(group);
   return { group };

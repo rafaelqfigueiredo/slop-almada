@@ -1,4 +1,7 @@
-import { TERRAIN_GRID } from './terrain-geodata.js';
+import { TERRAIN_GRID as SOURCE_GRID } from './terrain-geodata.js';
+import { STREETS } from './street-geodata.js';
+import { conditionStreets } from './terrain-conditioning.js';
+import { createStairIndex } from './stairs.js';
 
 // The ground of the whole game: one height field baked from open elevation data (tools/build-terrain.mjs). The terrain
 // mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
@@ -8,6 +11,11 @@ const SEABED = -0.6;
 const SHORE_HEIGHT = 0.25;
 const WALKABLE_MARGIN = 0.1;
 const MAX_WALKABLE_SLOPE = 0.45;
+
+const RAW_GROUND = /[?&]raw\b/.test(globalThis.location?.search ?? '');
+const TERRAIN_GRID = RAW_GROUND ? SOURCE_GRID : { ...SOURCE_GRID, heights: conditionStreets(SOURCE_GRID, STREETS) };
+
+const STAIRS = createStairIndex(STREETS);
 
 const { cols: COLS, rows: ROWS, step: STEP, minX: MIN_X, minZ: MIN_Z } = TERRAIN_GRID;
 
@@ -46,9 +54,9 @@ function groundSlope(x, z) {
 
 const isWater = (x, z) => groundHeight(x, z) < WATER_LEVEL;
 
-// Dry enough and gentle enough to stand on: the shoreline and the cliffs stop the player
+// Dry enough and gentle enough to stand on: the shoreline and the cliffs stop the player, but stairs climb any slope
 function isWalkable(x, z) {
-  return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && groundSlope(x, z) <= MAX_WALKABLE_SLOPE;
+  return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && (groundSlope(x, z) <= MAX_WALKABLE_SLOPE || STAIRS.contains(x, z));
 }
 
 // Where a building stands: the lowest ground under its outline, never under the water line

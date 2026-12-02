@@ -31,7 +31,20 @@ The game walks on real terrain.
 `js/terrain.js` is the one place that knows the ground: `groundHeight(x, z)` gives the height in metres above sea level, and `isWater(x, z)`, `isWalkable(x, z)`, `groundSlope(x, z)` and `lowestGroundUnder(polygons)` answer the rest.
 The terrain mesh, the street ribbons, the buildings, the trees, the camera and the player all read it.
 Buildings stand on the ground without digging it: `js/building-foundations.js` cuts each wall into runs that start their storeys on their own ground (shop fronts on the pavement), with a foundation skirt reaching down to the lowest ground under the run.
-Land at sea level is the Tagus, drawn as a water plane, and the shoreline and slopes steeper than about 24 degrees stop the player.
+Land at sea level is the Tagus, drawn as a water plane, and the shoreline and slopes steeper than about 24 degrees stop the player, except on stairs.
+
+The source elevation is a smoothed 25 m model, so `js/terrain-conditioning.js` levels the ground under the streets once, before anything reads it.
+Each street way is sampled every 4 m, its height profile is smoothed over about 52 m, and the grid nodes within half the street width plus 2 m are pulled fully to that profile, fading out over 10 m.
+That halves the sideways tilt of the streets and leaves the ground under buildings alone.
+Add `?raw` to the address to see the unconditioned ground.
+
+## Paving and stairs
+
+The street ribbons, the paved areas and the stairs come from `js/street-geodata.js`.
+Streets that are `highway=pedestrian` are laid in plain calcada portuguesa (small limestone setts), and ordinary roads keep asphalt.
+Paved areas from OpenStreetMap (`highway=pedestrian` areas, `place=square`, `area:highway`, promenades, piers and quays) are drawn on the ground as calcada in procedural TSL, with no image textures: a geometric mosaic with a border on squares, small setts on small pedestrian areas, and the wave pattern (ondas) on anything within about 18 m of the shore, such as the Cacilhas waterfront.
+Every pattern settles to its average colour at a distance.
+`highway=steps` ways become real stairs with treads and risers that follow the ground slope, and the player can climb them past the usual slope limit.
 
 ## Pigeons
 
@@ -54,7 +67,8 @@ node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836
 ```
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
-The second writes `js/street-geodata.*`.
+The second writes `js/street-geodata.*`: the street ways with their pedestrian, steps and calcada flags, and the paved areas with their paving.
+It runs a second Overpass query for the paved areas and the shoreline, cached next to the others.
 The third writes `js/terrain-geodata.*`, a height grid every 8 m, padded by about 50 m so no building hangs over its edge.
 The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
 Facade colours, azulejo tiling and details are chosen per building from its position, not from its construction year.
