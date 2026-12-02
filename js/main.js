@@ -14,7 +14,6 @@ import { REAL_BUILDINGS } from './building-geodata.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { MAP_WATER, MAP_ISLANDS, MAP_GREEN, MAP_PLACES } from './map-geodata.js';
 import { PLACES } from './places-geodata.js';
-import { createPlaceMarkers } from './place-markers.js';
 import { MapView } from './map-view.js';
 import { resolveTravelTarget } from './map-travel.js';
 import { buildGround } from './ground.js';
@@ -147,7 +146,6 @@ async function initApp() {
   const pigeons = createPigeons(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable });
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
-  const placeMarkers = createPlaceMarkers({ scene, camera: cameraSystem.camera, places: PLACES });
   const touchControls = new TouchControls(controllerManager);
   const soundButton = document.getElementById('btn-sound');
   const audioSystem = new CityAudioSystem({ controllerManager, pigeonSounds: pigeons.sound }, {
@@ -614,7 +612,6 @@ async function initApp() {
     controllerManager.update(dt);
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
-    placeMarkers.update(dt, 1 / colorGrade.exposure);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     trees.update(cameraSystem.camera);
     pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer());
