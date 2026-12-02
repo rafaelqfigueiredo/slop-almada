@@ -16,7 +16,7 @@ async function loadModule(file, name) {
   const dir = path.dirname(file);
   const source = fs.readFileSync(file, 'utf8')
     .replace('import.meta.url', JSON.stringify(`https://example.test/js/${path.basename(file)}`))
-    .replace(`export const ${name}`, `const ${name}`);
+    .replace(/^export const /gm, 'const ');
   return new vm.Script(`(async () => { ${source}\nreturn ${name}; })()`).runInNewContext({
     URL, Response, DecompressionStream,
     fetch: async (url) => new Response(fs.readFileSync(path.join(dir, path.basename(url.pathname))))
@@ -115,11 +115,13 @@ test('extract keeps real buildings once, with courtyards, heights and decades, a
   assert.deepEqual(skipped, { excluded: 1, outside: 1, invalid: 0 });
   const plain = buildings.find((b) => b.polygons[0].length === 1);
   const courtyard = buildings.find((b) => b.polygons[0].length === 2);
-  assert.deepEqual([plain.height, plain.year], [21, 1900]);
-  assert.deepEqual([courtyard.height, courtyard.year], [19, 1920], '6 levels x 3.2 m, the default year');
+  assert.deepEqual([plain.height, plain.taggedHeight, plain.year], [21, 21, 1900]);
+  assert.ok(Math.abs(courtyard.height - 19.2) < 1e-9, '6 levels x 3.2 m');
+  assert.deepEqual([courtyard.taggedHeight, courtyard.year], [null, 1920], 'no explicit tag, the default year');
   const area = Math.abs(signedArea(plain.polygons[0][0])) * 0.25;
   assert.ok(Math.abs(area - 400) < 12, `20 x 20 m footprint: ${area} m²`);
   assert.equal(trees.length, 2, 'two trees within 5 cm of each other share a grid point');
+  assert.ok(trees.every((t) => Number.isInteger(t.x) && Number.isInteger(t.z) && t.height === 0 && t.radius === 0));
 });
 
 test('packed data decodes through the generated loaders exactly', async () => {
@@ -135,14 +137,16 @@ test('packed data decodes through the generated loaders exactly', async () => {
     const decoded = await loadModule(path.join(dir, 'building-geodata.js'), 'REAL_BUILDINGS');
     assert.equal(decoded.length, buildings.length);
     decoded.forEach((b, i) => {
-      assert.equal(b.height, buildings[i].height);
+      assert.equal(b.height, Math.max(1, Math.round(buildings[i].height * 4)) * 0.25, 'heights quantized to 0.25 m');
       assert.equal(b.year, buildings[i].year);
       // (JSON: the loader's arrays come from another realm)
       assert.equal(JSON.stringify(b.polygons.map((p) => [p.outer, ...p.holes].map((r) => r.map((q) => [q.x * 2, q.z * 2])))), JSON.stringify(buildings[i].polygons));
       assert.ok(Number.isFinite(b.cx + b.cz + b.minX + b.maxZ));
     });
     const decodedTrees = await loadModule(path.join(dir, 'tree-geodata.js'), 'REAL_TREES');
-    assert.deepEqual(Array.from(decodedTrees), trees.flat().map((v) => v * 0.5));
+    assert.deepEqual(Array.from(decodedTrees), trees.flatMap((t) => [t.x * 0.5, t.z * 0.5]));
+    const decodedCrowns = await loadModule(path.join(dir, 'tree-geodata.js'), 'TREE_CROWNS');
+    assert.deepEqual(Array.from(decodedCrowns), trees.flatMap(() => [0, 0]), 'no crowns without a surface model');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

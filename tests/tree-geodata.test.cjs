@@ -9,8 +9,8 @@ const { loadModule } = require('./helpers/module.cjs');
 const compressed = readFileSync(join(__dirname, '../js/tree-geodata.bin.gz'));
 const source = readFileSync(join(__dirname, '../js/tree-geodata.js'), 'utf8')
   .replace('import.meta.url', JSON.stringify('https://example.test/city/js/tree-geodata.js'))
-  .replace('export const REAL_TREES', 'const REAL_TREES');
-const script = new Script(`(async () => { ${source}\nreturn REAL_TREES; })()`);
+  .replace(/^export const /gm, 'const ');
+const script = new Script(`(async () => { ${source}\nreturn { REAL_TREES, TREE_CROWNS }; })()`);
 
 function loadTrees(bytes = compressed, status = 200) {
   return script.runInNewContext({ URL, Response, DecompressionStream, Float32Array,
@@ -23,9 +23,9 @@ function loadTrees(bytes = compressed, status = 200) {
 const trees = loadTrees();
 
 test('survey tree locations are unique, quantized and inside the world', async () => {
-  const REAL_TREES = await trees;
+  const { REAL_TREES } = await trees;
   assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 1036 * 2);
+  assert.equal(REAL_TREES.length, 6248 * 2);
   const { WORLD_BOUNDS } = loadModule(readFileSync(join(__dirname, '../js/world-config.js'), 'utf8'));
   const seen = new Set();
   for (let i = 0; i < REAL_TREES.length; i += 2) {
@@ -36,6 +36,21 @@ test('survey tree locations are unique, quantized and inside the world', async (
     assert.ok(!seen.has(key), 'Quantized locations must not create duplicate trees.');
     seen.add(key);
   }
+});
+
+test('canopy crowns carry plausible quantized heights and radii for most trees', async () => {
+  const { REAL_TREES, TREE_CROWNS } = await trees;
+  assert.ok(TREE_CROWNS instanceof Float32Array);
+  assert.equal(TREE_CROWNS.length, REAL_TREES.length);
+  let measured = 0;
+  for (let i = 0; i < TREE_CROWNS.length; i += 2) {
+    const height = TREE_CROWNS[i], radius = TREE_CROWNS[i + 1];
+    assert.ok(Number.isInteger(height * 2) && height >= 0 && height <= 127.5);
+    assert.ok(Number.isInteger(radius * 2) && radius >= 0 && radius <= 15.5);
+    assert.ok(height === 0 || height >= 2.5, 'a measured crown is at least the canopy threshold');
+    if (height > 0) measured++;
+  }
+  assert.ok(measured > TREE_CROWNS.length / 4, 'the LiDAR canopy measures most trees');
 });
 
 test('tree data reports HTTP and gzip failures', async () => {

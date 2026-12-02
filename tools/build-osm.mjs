@@ -14,6 +14,8 @@
 //   --input <file.json>    read a saved Overpass response instead of downloading
 //   --save <file.json>     save the merged Overpass response
 //   --out-dir <dir>        where to write the modules (default: js/)
+//   --surface <dir>        DGT LiDAR MDS-2m and MDT-2m tiles: building heights come from the surface model and
+//                          trees from the canopy (see tools/build-surface.mjs); without it heights are OSM tags
 //   --skip-buildings, --skip-trees
 //
 // The bbox is downloaded in tiles of about 1.5 km, and every raw response is cached under ~/.cache/slop-almada.
@@ -26,6 +28,8 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchTiled } from './overpass-tiles.mjs';
+import { toPortugalTm } from './dgt-tiles.mjs';
+import { buildSurfaceGrid, lidarBuildingHeight, extractTreeCrowns } from './build-surface.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PRECISION = 0.5; // metres per stored coordinate unit
@@ -105,6 +109,16 @@ export function buildingHeight(tags, levelHeight = 3.2) {
   const roof = levelsOf(tags['roof:levels']) || 0;
   if (levels != null && levels + roof > 0) return (levels + roof) * levelHeight;
   return (DEFAULT_LEVELS[tags.building] ?? FALLBACK_LEVELS) * levelHeight;
+}
+
+// The height a building keeps once the LiDAR surface model has measured it: the measurement wins when it rests on
+// enough clean roof cells and is plausible, an explicit OSM tag it confirms is kept word for word (mappers know the
+// real value), and OSM keeps buildings the 2024 flight missed (new, demolished, or under thick canopy).
+export function resolveHeight(osmHeight, taggedHeight, lidar) {
+  if (!lidar || lidar.height == null || lidar.cells < 5) return osmHeight;
+  if (lidar.height < 2.5 || lidar.height > 120) return osmHeight;
+  if (taggedHeight != null && Math.abs(taggedHeight - lidar.height) < 3) return taggedHeight;
+  return lidar.height;
 }
 
 export function buildingYear(tags) {
@@ -298,17 +312,19 @@ export function extract(osm, { toWorld, bbox, defaultYear = 0, levelHeight = 3.2
     const canonical = canonicalPolygons(polygons);
     if (!canonical) { skipped.invalid++; continue; }
     const year = buildingYear(tags) || defaultYear;
-    candidates.push({ height: Math.max(1, Math.round(height)), year: year >= 1600 && year <= 2100 ? Math.floor(year / 10) * 10 : 0, polygons: canonical });
+    const tagged = parseLength(tags.height) ?? parseLength(tags['building:height']);
+    candidates.push({ height: Math.max(1, height), taggedHeight: tagged != null && tagged > 0 ? tagged : null,
+      year: year >= 1600 && year <= 2100 ? Math.floor(year / 10) * 10 : 0, polygons: canonical });
   }
 
   const trees = new Map();
   for (const e of osm.elements) {
     if (e.type !== 'node' || !e.tags || e.tags.natural !== 'tree' || !inBox(e.lon, e.lat)) continue;
     const [x, z] = toWorld(e.lon, e.lat);
-    const p = [Math.round(x / PRECISION), Math.round(z / PRECISION)];
-    trees.set(`${p[0]},${p[1]}`, p);
+    const p = { x: Math.round(x / PRECISION), z: Math.round(z / PRECISION), height: 0, radius: 0 };
+    trees.set(`${p.x},${p.z}`, p);
   }
-  return { buildings: mortonOrder(candidates, (b) => b.polygons[0][0]), trees: mortonOrder([...trees.values()], (p) => p), skipped };
+  return { buildings: mortonOrder(candidates, (b) => b.polygons[0][0]), trees: mortonOrder([...trees.values()], (p) => [p.x, p.z]), skipped };
 }
 
 // Morton order keeps nearby items together, so the coordinate deltas stay small and compress well
@@ -345,7 +361,7 @@ export function packBuildings(buildings) {
   meta.uint(buildings.length);
   let x = 0, z = 0;
   for (const b of buildings) {
-    meta.uint(b.height);
+    meta.uint(Math.max(1, Math.round(b.height * 4)));
     meta.uint(b.year ? b.year / 10 - 159 : 0);
     meta.uint(b.polygons.length);
     for (const polygon of b.polygons) {
@@ -357,21 +373,26 @@ export function packBuildings(buildings) {
     }
   }
   const header = Buffer.alloc(12);
-  header.write('NYB1', 0, 'latin1');
+  header.write('NYB2', 0, 'latin1');
   header.writeUInt32LE(meta.data.length, 4);
   header.writeUInt32LE(xs.data.length, 8);
   return Buffer.concat([header, Buffer.from(meta.data), Buffer.from(xs.data), Buffer.from(zs.data)]);
 }
 
-export function packTrees(points) {
-  const xs = new Bytes(), zs = new Bytes();
+export function packTrees(trees) {
+  const xs = new Bytes(), zs = new Bytes(), crowns = new Bytes();
   let x = 0, z = 0;
-  for (const [px, pz] of points) { xs.sint(px - x); zs.sint(pz - z); x = px; z = pz; }
-  const header = Buffer.alloc(12);
-  header.write('NYT1', 0, 'latin1');
-  header.writeUInt32LE(points.length, 4);
+  for (const t of trees) {
+    xs.sint(t.x - x); zs.sint(t.z - z); x = t.x; z = t.z;
+    crowns.uint(Math.min(255, Math.round((t.height || 0) * 2)));
+    crowns.uint(Math.min(31, Math.round((t.radius || 0) * 2)));
+  }
+  const header = Buffer.alloc(16);
+  header.write('NYT2', 0, 'latin1');
+  header.writeUInt32LE(trees.length, 4);
   header.writeUInt32LE(xs.data.length, 8);
-  return Buffer.concat([header, Buffer.from(xs.data), Buffer.from(zs.data)]);
+  header.writeUInt32LE(zs.data.length, 12);
+  return Buffer.concat([header, Buffer.from(xs.data), Buffer.from(zs.data), Buffer.from(crowns.data)]);
 }
 
 const LOADER_PREAMBLE = (asset, what) => `const response = await fetch(new URL('./${asset}', import.meta.url));
@@ -386,12 +407,12 @@ if (data.length < 12) throw invalidData();
 const header = new DataView(data.buffer);
 `;
 
-export function buildingModule(count, asset, source) {
+export function buildingModule(count, asset, source, credit = '') {
   return `// Generated by tools/build-osm.mjs; do not edit.
 // © OpenStreetMap contributors, ODbL 1.0: ${source}
-// ${count.toLocaleString('en-US')} buildings. Coordinates: 0.5 m; roof heights: 1 m; construction years: decades (0 unknown).
+${credit}// ${count.toLocaleString('en-US')} buildings. Coordinates: 0.5 m; roof heights: 0.25 m; construction years: decades (0 unknown).
 ${LOADER_PREAMBLE(asset, 'Building')}const xStart = 12 + header.getUint32(4, true), zStart = xStart + header.getUint32(8, true);
-if (header.getUint32(0, true) !== 0x3142594e || zStart > data.length) throw invalidData();
+if (header.getUint32(0, true) !== 0x3242594e || zStart > data.length) throw invalidData();
 
 // NYB1 stores separate metadata, X and Z streams; signed coordinate deltas use zigzag varints.
 function stream(start, end) {
@@ -418,7 +439,7 @@ if (count > (xStart - 12) / 5) throw invalidData();
 let x = 0, z = 0;
 
 export const REAL_BUILDINGS = Array.from({ length: count }, () => {
-  const height = uint(), decade = uint(), polygons = [];
+  const height = uint() * 0.25, decade = uint(), polygons = [];
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let n = uint(); n > 0; n--) {
     const rings = [];
@@ -442,19 +463,20 @@ if (!metadata.done() || !xs.done() || !zs.done()) throw invalidData();
 `;
 }
 
-export function treeModule(count, asset, source) {
+export function treeModule(count, asset, source, credit = '') {
   return `// Generated by tools/build-osm.mjs; do not edit.
 // © OpenStreetMap contributors, ODbL 1.0: ${source}
-// ${count.toLocaleString('en-US')} unique tree locations, quantized to 0.5 m.
-${LOADER_PREAMBLE(asset, 'Tree')}const count = header.getUint32(4, true), zStart = 12 + header.getUint32(8, true);
-if (header.getUint32(0, true) !== 0x3154594e || count === 0 ||
-  count > zStart - 12 || count > data.length - zStart) throw invalidData();
+${credit}// ${count.toLocaleString('en-US')} unique tree locations, quantized to 0.5 m; crown heights and radii in 0.5 m units (0 unknown).
+${LOADER_PREAMBLE(asset, 'Tree')}if (data.length < 16) throw invalidData();
+const count = header.getUint32(4, true), zStart = 16 + header.getUint32(8, true), crownStart = zStart + header.getUint32(12, true);
+if (header.getUint32(0, true) !== 0x3254594e || count === 0 || crownStart > data.length ||
+  count > zStart - 16 || count > crownStart - zStart || count * 2 > data.length - crownStart) throw invalidData();
 
-// NYT1 stores separate X/Z streams of signed coordinate deltas on a 0.5 m grid.
+// NYT2 stores separate X/Z streams of signed coordinate deltas on a 0.5 m grid, then a crown height and radius per tree.
 function stream(start, end) {
   let cursor = start;
   return {
-    delta() {
+    uint() {
       let value = 0, shift = 0, byte;
       do {
         if (cursor >= end || shift >= 28) throw invalidData();
@@ -462,20 +484,24 @@ function stream(start, end) {
         value |= (byte & 127) << shift;
         shift += 7;
       } while (byte & 128);
-      return (value >>> 1) ^ -(value & 1);
+      return value;
     },
+    delta() { const value = this.uint(); return (value >>> 1) ^ -(value & 1); },
     done: () => cursor === end
   };
 }
-const xs = stream(12, zStart), zs = stream(zStart, data.length);
+const xs = stream(16, zStart), zs = stream(zStart, crownStart), crowns = stream(crownStart, data.length);
 export const REAL_TREES = new Float32Array(count * 2);
+export const TREE_CROWNS = new Float32Array(count * 2);
 let x = 0, z = 0;
 for (let i = 0; i < REAL_TREES.length; i += 2) {
   x += xs.delta(); z += zs.delta();
   REAL_TREES[i] = x * 0.5;
   REAL_TREES[i + 1] = z * 0.5;
+  TREE_CROWNS[i] = crowns.uint() * 0.5;
+  TREE_CROWNS[i + 1] = crowns.uint() * 0.5;
 }
-if (!xs.done() || !zs.done()) throw invalidData();
+if (!xs.done() || !zs.done() || !crowns.done()) throw invalidData();
 `;
 }
 
@@ -488,6 +514,103 @@ function writeModule(dir, name, packed, moduleFor) {
   const code = moduleFor(asset);
   fs.writeFileSync(path.join(dir, `${name}.js`), code);
   return { bytes: compressed.length, jsBytes: Buffer.byteLength(code) };
+}
+
+// =====================================================================================================================
+// LiDAR surface: building heights from the roof cells, trees from the canopy (tools/build-surface.mjs)
+// =====================================================================================================================
+const SHORE_HEIGHT = 0.25; // matches js/terrain.js: nothing grows in the Tagus
+const FOOTPRINT_BUFFER = 1; // a crown this close to a wall is usually the eave, not a tree
+const STREET_CLEARANCE = 0.5; // beyond half the width plus this, a trunk stays off the carriageway
+const OSM_TREE_RADIUS = 3; // a LiDAR crown this close to a surveyed tree is the same tree
+
+function bucketIndex(cellSize) {
+  const cells = new Map();
+  return {
+    add(minX, minZ, maxX, maxZ, item) {
+      for (let cx = Math.floor(minX / cellSize); cx <= Math.floor(maxX / cellSize); cx++) {
+        for (let cz = Math.floor(minZ / cellSize); cz <= Math.floor(maxZ / cellSize); cz++) {
+          const key = cx + ',' + cz;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(item);
+        }
+      }
+    },
+    near: (x, z) => cells.get(Math.floor(x / cellSize) + ',' + Math.floor(z / cellSize)) || []
+  };
+}
+
+async function applySurface(opts, frame, buildings, trees) {
+  const { extractStreets, streetsQuery, distanceToSegment } = await import('./build-osm-streets.mjs');
+  const toTm = (x, z) => toPortugalTm(...frame.toLonLat(x, z));
+  const [s, w, n, e] = opts.bbox;
+  const corners = [[w, s], [w, n], [e, s], [e, n]].map(([lon, lat]) => frame.toWorld(lon, lat));
+  const grid = buildSurfaceGrid({
+    tilesDir: opts.surface, toTm,
+    minX: Math.floor(Math.min(...corners.map((c) => c[0]))), maxX: Math.ceil(Math.max(...corners.map((c) => c[0]))),
+    minZ: Math.floor(Math.min(...corners.map((c) => c[1]))), maxZ: Math.ceil(Math.max(...corners.map((c) => c[1])))
+  });
+
+  const counts = { lidar: 0, tagged: 0, osm: 0 };
+  const footprints = bucketIndex(32);
+  for (const b of buildings) {
+    const rings = b.polygons.map((polygon) => polygon.map((ring) => ring.map(([px, pz]) => [px * 0.5, pz * 0.5])));
+    const lidar = lidarBuildingHeight(grid, rings);
+    const resolved = resolveHeight(b.height, b.taggedHeight, lidar);
+    if (resolved !== b.height) counts.lidar++;
+    else if (lidar.height != null && b.taggedHeight != null && Math.abs(b.taggedHeight - lidar.height) < 3) counts.tagged++;
+    else counts.osm++;
+    b.height = resolved;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const polygon of rings) for (const [px, pz] of polygon[0]) {
+      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+      minZ = Math.min(minZ, pz); maxZ = Math.max(maxZ, pz);
+    }
+    footprints.add(minX - FOOTPRINT_BUFFER, minZ - FOOTPRINT_BUFFER, maxX + FOOTPRINT_BUFFER, maxZ + FOOTPRINT_BUFFER, rings);
+  }
+  const nearFootprint = (x, z) => footprints.near(x, z).some((polys) => polys.some((rings) => {
+    if (pointInRing([x, z], rings[0]) && !rings.slice(1).some((hole) => pointInRing([x, z], hole))) return true;
+    return rings.some((ring) => ring.some((p, i) => distanceToSegment(x, z, [p, ring[(i + 1) % ring.length]]) < FOOTPRINT_BUFFER));
+  }));
+
+  const streets = extractStreets(JSON.parse(await fetchTiled(opts.bbox, streetsQuery, 'streets')), frame.toWorld);
+  const streetSegments = bucketIndex(16);
+  for (const street of streets) {
+    const reach = street.width / 2 + STREET_CLEARANCE;
+    for (let i = 0; i < street.points.length - 1; i++) {
+      const [a, b] = [street.points[i], street.points[i + 1]];
+      streetSegments.add(Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach,
+        Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach, { a, b, reach });
+    }
+  }
+  const onStreet = (x, z) => streetSegments.near(x, z).some(({ a, b, reach }) => distanceToSegment(x, z, [a, b]) < reach);
+
+  const { crowns, canopyAt } = extractTreeCrowns(grid, {
+    exclude: (x, z) => {
+      const ground = grid.groundAt(x, z);
+      return Number.isNaN(ground) || ground < SHORE_HEIGHT || nearFootprint(x, z) || onStreet(x, z);
+    }
+  });
+  const surveyed = bucketIndex(8);
+  const seen = new Set();
+  for (const t of trees) {
+    const x = t.x * PRECISION, z = t.z * PRECISION;
+    const canopy = canopyAt(x, z);
+    if (canopy >= 2.5) t.height = canopy;
+    surveyed.add(x - OSM_TREE_RADIUS, z - OSM_TREE_RADIUS, x + OSM_TREE_RADIUS, z + OSM_TREE_RADIUS, [x, z]);
+    seen.add(`${t.x},${t.z}`);
+  }
+  const added = [];
+  for (const crown of crowns) {
+    if (surveyed.near(crown.x, crown.z).some(([x, z]) => Math.hypot(x - crown.x, z - crown.z) < OSM_TREE_RADIUS)) continue;
+    const q = { x: Math.round(crown.x / PRECISION), z: Math.round(crown.z / PRECISION), height: crown.height, radius: crown.radius };
+    const key = `${q.x},${q.z}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    added.push(q);
+  }
+  console.log(`[osm] surface: heights ${counts.lidar} LiDAR, ${counts.tagged} tagged confirmed, ${counts.osm} OSM; ${added.length} canopy trees join ${trees.length} surveyed`);
+  return { trees: mortonOrder([...trees, ...added], (t) => [t.x, t.z]), digest: grid.digest };
 }
 
 // =====================================================================================================================
@@ -513,6 +636,7 @@ export function parseArgs(argv) {
     else if (a === '--input') opts.input = next();
     else if (a === '--save') opts.save = next();
     else if (a === '--out-dir') opts.outDir = path.resolve(next());
+    else if (a === '--surface') opts.surface = path.resolve(next());
     else if (a === '--skip-buildings') opts.buildings = false;
     else if (a === '--skip-trees') opts.trees = false;
     else if (a === '--help' || a === '-h') opts.help = true;
@@ -557,19 +681,29 @@ async function main() {
   }
   const digest = crypto.createHash('sha256').update(text).digest('hex');
   const source = `bbox ${opts.bbox.join(',')}, snapshot SHA-256 ${digest}`;
-  const { buildings, trees, skipped } = extract(JSON.parse(text), { toWorld: frame.toWorld, bbox: opts.bbox, defaultYear: opts.defaultYear, levelHeight: opts.levelHeight });
+  const extracted = extract(JSON.parse(text), { toWorld: frame.toWorld, bbox: opts.bbox, defaultYear: opts.defaultYear, levelHeight: opts.levelHeight });
+  const { buildings, skipped } = extracted;
   fs.mkdirSync(opts.outDir, { recursive: true });
+
+  let trees = extracted.trees, buildingCredit = '', treeCredit = '';
+  if (opts.surface) {
+    const surface = await applySurface(opts, frame, buildings, trees);
+    trees = surface.trees;
+    const dgt = `the LiDAR surface and terrain models (MDS-2m, MDT-2m) of mainland Portugal 2024-2025, (c) Direção-Geral do Território, CC BY 4.0; nDSM SHA-256 ${surface.digest}`;
+    buildingCredit = `// Heights from ${dgt}\n`;
+    treeCredit = `// Canopy crowns from ${dgt}\n`;
+  }
 
   if (opts.buildings) {
     if (!buildings.length) throw new Error('No buildings in the bbox; nothing written.');
-    const out = writeModule(opts.outDir, 'building-geodata', packBuildings(buildings), (asset) => buildingModule(buildings.length, asset, source));
+    const out = writeModule(opts.outDir, 'building-geodata', packBuildings(buildings), (asset) => buildingModule(buildings.length, asset, source, buildingCredit));
     const heights = buildings.map((b) => b.height);
     console.log(`[osm] ${buildings.length} buildings (skipped ${skipped.excluded} non-buildings, ${skipped.outside} outside the bbox, ${skipped.invalid} invalid outlines)`);
-    console.log(`[osm] ${Math.min(...heights)}–${Math.max(...heights)} m; ${buildings.filter((b) => b.year).length} with a construction decade; ${out.bytes} bytes gzip data`);
+    console.log(`[osm] ${Math.min(...heights).toFixed(2)}–${Math.max(...heights).toFixed(2)} m; ${buildings.filter((b) => b.year).length} with a construction decade; ${out.bytes} bytes gzip data`);
   }
   if (opts.trees) {
     if (trees.length) {
-      const out = writeModule(opts.outDir, 'tree-geodata', packTrees(trees), (asset) => treeModule(trees.length, asset, source));
+      const out = writeModule(opts.outDir, 'tree-geodata', packTrees(trees), (asset) => treeModule(trees.length, asset, source, treeCredit));
       console.log(`[osm] ${trees.length} trees; ${out.bytes} bytes gzip data`);
     } else {
       console.warn('[osm] no natural=tree nodes in the bbox: js/tree-geodata.js was left as it was (pass --skip-trees to silence this)');

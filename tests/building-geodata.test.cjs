@@ -35,7 +35,7 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
   assert.equal(REAL_BUILDINGS.length, 4396);
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
-    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 200);
+    assert.ok(Number.isInteger(building.height * 4) && building.height >= 0.25 && building.height <= 200, 'heights in 0.25 m steps');
     assert.ok(building.year === 0 || (building.year >= 1600 && building.year <= 2100 && building.year % 10 === 0));
     const points = [];
     assert.ok(building.polygons.length > 0);

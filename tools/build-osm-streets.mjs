@@ -39,7 +39,7 @@ function parse(argv) {
   return opts;
 }
 
-const streetsQuery = (bbox) => `[out:json][timeout:120];way["highway"](${bbox.join(',')});out geom;`;
+export const streetsQuery = (bbox) => `[out:json][timeout:120];way["highway"](${bbox.join(',')});out geom;`;
 
 const pavingQuery = (bbox) => {
   const b = bbox.join(',');

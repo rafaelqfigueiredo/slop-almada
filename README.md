@@ -81,7 +81,7 @@ The generators need Node 18 or newer.
 The area is the bbox `38.668,-9.178,38.694,-9.140`, about 3 km by 3 km.
 
 ```sh
-node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0 --surface ~/.cache/slop-almada/dgt-mdt-2m
 node tools/build-osm-streets.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-terrain.mjs --bbox 38.6675,-9.1785,38.6945,-9.1395 --origin 38.6836,-9.1535 --bearing 0 --step 4
 node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836,-9.1535 --bearing 0
@@ -91,12 +91,14 @@ node tools/build-osm-tram.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.683
 ```
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
+With `--surface <dir>` it also reads the LiDAR surface tiles (`MDS-2m-<XXX><YYY>-07-2024_v01.tif`, collection "MDS-2m", same portal, grid and cache directory as the terrain tiles below): each building then gets its measured roof height (the eroded 75th percentile of the surface over its footprint, above the lowest ground under its outline, vegetation masked), an explicit OSM `height` tag within 3 m of the measurement is kept, and buildings the flight missed keep their OSM height.
+The canopy outside the footprints becomes trees: local maxima of the smoothed surface-minus-ground at least 2.5 m up, clear of walls, streets and water, merged with the surveyed OpenStreetMap trees, each with its crown height and radius.
 The second writes `js/street-geodata.*`: the street ways with their pedestrian, steps and calcada flags, and the paved areas with their paving.
 It runs a second Overpass query for the paved areas and the shoreline, cached next to the others.
 The third writes `js/terrain-geodata.*`, a height grid every 4 m, padded by about 50 m so no building hangs over its edge.
 It reads the 2 m LiDAR terrain tiles (`MDT-2m-<XXX><YYY>-07-2024_v01.tif`, XXX 109 to 112 and YYY 190 to 193) from `~/.cache/slop-almada/dgt-mdt-2m/` or from `--tiles <dir>`.
 The tiles come from the DGT download portal (https://cdd.dgterritorio.gov.pt, free account, collection "MDT-2m") and never enter the repository.
-Ground at or below the river level, and the two north corner tiles that are mostly Tagus and are not published, become the Tagus at -1 m.
+Ground at or below the river level becomes the Tagus at -1 m.
 The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
 The fifth writes `js/places-geodata.js`, the ranked popular places, the sixth `js/shop-geodata.js`, the shop names, and the seventh `js/tram-geodata.js`: the light rail tracks, the stations with their platforms, and the two service routes between Cacilhas and the western edge of the world, planned over the track network.
 Facade colours, azulejo tiling and details are chosen per building from its position, not from its construction year.
@@ -110,4 +112,4 @@ Set `SLOP_ALMADA_CACHE` to use another directory.
 - [three.js](https://threejs.org).
 - Map data (c) OpenStreetMap contributors, available under the ODbL.
 - Sitelink counts for ranking the popular places from [Wikidata](https://www.wikidata.org), available under CC0.
-- Elevation from the LiDAR terrain model (MDT) of mainland Portugal 2024-2025, (c) Direção-Geral do Território, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Resampled and quantised into a height grid for this game.
+- Elevation, building heights and tree crowns from the LiDAR terrain and surface models (MDT, MDS) of mainland Portugal 2024-2025, (c) Direção-Geral do Território, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Resampled and quantised into a height grid, per-building heights and canopy crowns for this game.
