@@ -26,6 +26,7 @@ import {
   filteredPulse
 } from './tsl-materials.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
+import { lowestGroundUnder } from './terrain.js';
 import { createBuildingFootprints } from './building-footprints.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32 } from './random.js';
@@ -245,7 +246,8 @@ function buildCityBlocks(scene) {
         : tone < 0.6 ? 2 : 4;
     // The survey has no building-use data; choose retail independently of facade style and roof details.
     const storefronts = b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
-    const record = { ...b, tone, storefronts };
+    const baseY = lowestGroundUnder(b.polygons);
+    const record = { ...b, tone, storefronts, baseY };
     surveyedBuckets[mat].push(record);
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
@@ -257,7 +259,7 @@ function buildCityBlocks(scene) {
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
-      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
+      colliders.push({ minX, maxX, minZ, maxZ, minY: baseY, maxY: baseY + top, polygon });
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
     detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });

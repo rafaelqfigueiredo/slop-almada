@@ -12,9 +12,11 @@
 //   --default-year <year>  construction year for buildings without one (facade styles follow it, see PORTING.md)
 //   --level-height <m>     storey height for buildings tagged with levels but no height (default 3.2)
 //   --input <file.json>    read a saved Overpass response instead of downloading
-//   --save <file.json>     save the downloaded Overpass response
+//   --save <file.json>     save the merged Overpass response
 //   --out-dir <dir>        where to write the modules (default: js/)
 //   --skip-buildings, --skip-trees
+//
+// The bbox is downloaded in tiles of about 1.5 km, and every raw response is cached under ~/.cache/slop-almada.
 //
 // Data © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright): credit it in your README.
 
@@ -23,10 +25,10 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fetchTiled } from './overpass-tiles.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PRECISION = 0.5; // metres per stored coordinate unit
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://lz4.overpass-api.de/api/interpreter', 'https://z.overpass-api.de/api/interpreter'];
 
 // Not buildings you could walk around: roofs over nothing, parking canopies, ruins, plans and skybridges
 const EXCLUDED_BUILDINGS = new Set(['no', 'roof', 'carport', 'canopy', 'construction', 'proposed', 'planned', 'demolished',
@@ -52,6 +54,10 @@ export function createFrame({ lat, lon, bearing = 0 }) {
     toWorld(lonP, latP) {
       const e = (lonP - lon) * kx, nn = (latP - lat) * ky;
       return [e * c - nn * n, -(e * n + nn * c)];
+    },
+    toLonLat(x, z) {
+      const e = x * c - z * n, nn = -(x * n + z * c);
+      return [lon + e / kx, lat + nn / ky];
     }
   };
 }
@@ -254,32 +260,6 @@ export function overpassQuery([south, west, north, east], { buildings = true, tr
 (
 ${buildings ? `  way["building"](${bbox});\n  relation["building"]["type"="multipolygon"](${bbox});\n` : ''}${trees ? `  node["natural"="tree"](${bbox});\n` : ''});
 out geom;`;
-}
-
-async function download(query) {
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    for (const endpoint of OVERPASS) {
-      try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'slop-city-builder/1.0 (three.js city sim)' },
-          body: new URLSearchParams({ data: query })
-        });
-        const text = await res.text();
-        if (res.ok) {
-          const data = JSON.parse(text);
-          if (Array.isArray(data.elements) && !data.remark) return text;
-          console.warn(`[osm] ${endpoint}: ${data.remark || 'unexpected response'}`);
-        } else {
-          console.warn(`[osm] ${endpoint}: HTTP ${res.status}`);
-        }
-      } catch (e) {
-        console.warn(`[osm] ${endpoint}: ${e.message}`);
-      }
-      await new Promise((r) => setTimeout(r, attempt * 4000));
-    }
-  }
-  throw new Error('Overpass download failed on every endpoint.');
 }
 
 // Overpass JSON (out geom) -> { buildings: [{ height, year, polygons }], trees: [[x, z], ...], skipped }
@@ -571,8 +551,8 @@ async function main() {
   if (opts.input) {
     text = fs.readFileSync(opts.input, 'utf8');
   } else {
-    console.log(`[osm] downloading bbox ${opts.bbox.join(',')} from Overpass...`);
-    text = await download(overpassQuery(opts.bbox, opts));
+    console.log(`[osm] fetching bbox ${opts.bbox.join(',')} in tiles...`);
+    text = await fetchTiled(opts.bbox, (tile) => overpassQuery(tile, opts), 'buildings');
     if (opts.save) fs.writeFileSync(opts.save, text);
   }
   const digest = crypto.createHash('sha256').update(text).digest('hex');

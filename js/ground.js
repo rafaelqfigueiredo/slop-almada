@@ -1,16 +1,34 @@
 import * as THREE from 'three/webgpu';
+import { Fn, attribute, positionWorld, sin, floor, fract, dot, vec2, vec3 } from 'three/tsl';
 import { createRoadSurfaceMaterial } from './tsl-materials.js';
 import { STREETS } from './street-geodata.js';
-import { WORLD_BOUNDS } from './world-config.js';
+import { TERRAIN_GRID, groundHeight, groundSlope } from './terrain.js';
 
-// A flat ground plane with the surveyed streets laid over it as ribbons.
+// The terrain, with the surveyed streets draped over it as ribbons.
 
-const GROUND_MARGIN = 3000;
-const ROAD_HEIGHT = 0.02;
-const PEDESTRIAN_HEIGHT = 0.012;
+const APRON = 4000;
+const CHUNK_CELLS = 32;
+const ROAD_HEIGHT = 0.06;
+const PEDESTRIAN_HEIGHT = 0.04;
 const MAX_MITER = 2.2;
+const RIBBON_STEP = 3;
+const FLAT_COLOR = new THREE.Color(0x9c9382);
+const CLIFF_COLOR = new THREE.Color(0x7d7258);
+const SHORE_COLOR = new THREE.Color(0xb3a685);
+const SEABED_COLOR = new THREE.Color(0x4f5a52);
 
-function appendRibbon(positions, indices, points, width, y) {
+function densify(points) {
+  const out = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1], [bx, bz] = points[i];
+    const pieces = Math.ceil(Math.hypot(bx - ax, bz - az) / RIBBON_STEP);
+    for (let k = 1; k <= pieces; k++) out.push([ax + (bx - ax) * k / pieces, az + (bz - az) * k / pieces]);
+  }
+  return out;
+}
+
+function appendRibbon(positions, indices, source, width, lift) {
+  const points = densify(source);
   const half = width / 2;
   const normals = [];
   for (let i = 0; i < points.length - 1; i++) {
@@ -26,7 +44,8 @@ function appendRibbon(positions, indices, points, width, y) {
     if (length < 1e-6) { nx = b[0]; nz = b[1]; } else { nx /= length; nz /= length; }
     const miter = Math.min(MAX_MITER, 1 / Math.max(0.01, nx * b[0] + nz * b[1]));
     const [x, z] = points[i];
-    positions.push(x + nx * half * miter, y, z + nz * half * miter, x - nx * half * miter, y, z - nz * half * miter);
+    const lx = x + nx * half * miter, lz = z + nz * half * miter, rx = x - nx * half * miter, rz = z - nz * half * miter;
+    positions.push(lx, groundHeight(lx, lz) + lift, lz, rx, groundHeight(rx, rz) + lift, rz);
   }
   for (let i = 0; i < points.length - 1; i++) {
     const a = base + i * 2;
@@ -50,19 +69,70 @@ function ribbonMesh(streets, y, material, name) {
   return mesh;
 }
 
+const weatheredGround = Fn(([base]) => {
+  const p = positionWorld.xz;
+  const patch = sin(p.x.mul(0.043).add(sin(p.y.mul(0.029)).mul(2.1))).mul(sin(p.y.mul(0.051).add(sin(p.x.mul(0.037)).mul(1.7))));
+  const grain = fract(sin(dot(floor(p.mul(2.0)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
+  const tint = vec3(0.92, 1.0, 0.86).mul(patch.mul(0.5).add(0.5)).add(vec3(1.0).mul(patch.mul(-0.5).add(0.5)));
+  return vec3(base).mul(tint).mul(grain.mul(0.14).add(0.96));
+});
+
+function terrainChunk(xLines, zLines, c0, c1, r0, r1) {
+  const positions = [], normals = [], colors = [], indices = [];
+  const color = new THREE.Color();
+  const step = TERRAIN_GRID.step;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const x = xLines[c], z = zLines[r], y = groundHeight(x, z);
+      positions.push(x, y, z);
+      const gx = (groundHeight(x + step, z) - groundHeight(x - step, z)) / (2 * step);
+      const gz = (groundHeight(x, z + step) - groundHeight(x, z - step)) / (2 * step);
+      const length = Math.hypot(gx, 1, gz);
+      normals.push(-gx / length, 1 / length, -gz / length);
+      const cliff = Math.min(1, Math.max(0, (groundSlope(x, z) - 0.12) / 0.3));
+      color.copy(FLAT_COLOR).lerp(CLIFF_COLOR, cliff).lerp(SHORE_COLOR, Math.min(1, Math.max(0, (3 - y) / 2.5)) * (1 - cliff));
+      if (y < 0) color.copy(SEABED_COLOR);
+      colors.push(color.r, color.g, color.b);
+    }
+  }
+  const stride = c1 - c0 + 1;
+  for (let r = 0; r < r1 - r0; r++) {
+    for (let c = 0; c < c1 - c0; c++) {
+      const i00 = r * stride + c, i10 = i00 + 1, i01 = i00 + stride, i11 = i01 + 1;
+      indices.push(i00, i01, i10, i10, i01, i11);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function buildTerrain(group) {
+  const { cols, rows, step, minX, minZ } = TERRAIN_GRID;
+  const xLines = [minX - APRON, ...Array.from({ length: cols }, (_, c) => minX + c * step), minX + (cols - 1) * step + APRON];
+  const zLines = [minZ - APRON, ...Array.from({ length: rows }, (_, r) => minZ + r * step), minZ + (rows - 1) * step + APRON];
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.94, metalness: 0 });
+  material.colorNode = weatheredGround(attribute('color', 'vec3'));
+  for (let r0 = 0; r0 < zLines.length - 1; r0 += CHUNK_CELLS) {
+    for (let c0 = 0; c0 < xLines.length - 1; c0 += CHUNK_CELLS) {
+      const mesh = new THREE.Mesh(terrainChunk(xLines, zLines, c0, Math.min(c0 + CHUNK_CELLS, xLines.length - 1),
+        r0, Math.min(r0 + CHUNK_CELLS, zLines.length - 1)), material);
+      mesh.receiveShadow = true;
+      mesh.name = 'TerrainChunk';
+      group.add(mesh);
+    }
+  }
+}
+
 function buildGround(scene) {
   const group = new THREE.Group();
   group.name = 'AlmadaGround';
 
-  const groundMaterial = new THREE.MeshStandardNodeMaterial({ color: 0x9c9382, roughness: 0.94, metalness: 0 });
-  const width = WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX + GROUND_MARGIN * 2;
-  const depth = WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ + GROUND_MARGIN * 2;
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), groundMaterial);
-  plane.rotation.x = -Math.PI / 2;
-  plane.position.set((WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) / 2, 0, (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) / 2);
-  plane.receiveShadow = true;
-  plane.name = 'GroundPlane';
-  group.add(plane);
+  buildTerrain(group);
 
   const pavingMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xd8d2c4, roughness: 0.9, metalness: 0 });
   const paved = STREETS.filter((s) => s.pedestrian);

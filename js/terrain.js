@@ -1,0 +1,66 @@
+import { TERRAIN_GRID } from './terrain-geodata.js';
+
+// The ground of the whole game: one height field baked from open elevation data (tools/build-terrain.mjs). The terrain
+// mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
+
+const WATER_LEVEL = 0;
+const SEABED = -0.6;
+const SHORE_HEIGHT = 0.25;
+const WALKABLE_MARGIN = 0.1;
+const MAX_WALKABLE_SLOPE = 0.45;
+
+const { cols: COLS, rows: ROWS, step: STEP, minX: MIN_X, minZ: MIN_Z } = TERRAIN_GRID;
+
+const surface = Float32Array.from(TERRAIN_GRID.heights, (h) => (h < SHORE_HEIGHT ? SEABED : h));
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// The triangle under (x, z): corner heights and the position inside its cell. Cells split along the diagonal from
+// their north-east to their south-west corner.
+const cellState = { h00: 0, h10: 0, h01: 0, h11: 0, fx: 0, fz: 0, upper: true };
+
+function locate(x, z) {
+  const gx = clamp((x - MIN_X) / STEP, 0, COLS - 1.0001), gz = clamp((z - MIN_Z) / STEP, 0, ROWS - 1.0001);
+  const c = Math.floor(gx), r = Math.floor(gz), i = r * COLS + c;
+  const s = cellState;
+  s.h00 = surface[i]; s.h10 = surface[i + 1]; s.h01 = surface[i + COLS]; s.h11 = surface[i + COLS + 1];
+  s.fx = gx - c; s.fz = gz - r;
+  s.upper = s.fx + s.fz <= 1;
+  return s;
+}
+
+function groundHeight(x, z) {
+  const s = locate(x, z);
+  return s.upper
+    ? s.h00 + (s.h10 - s.h00) * s.fx + (s.h01 - s.h00) * s.fz
+    : s.h11 + (s.h01 - s.h11) * (1 - s.fx) + (s.h10 - s.h11) * (1 - s.fz);
+}
+
+// Rise over run of the ground at (x, z)
+function groundSlope(x, z) {
+  const s = locate(x, z);
+  const dx = s.upper ? s.h10 - s.h00 : s.h11 - s.h01;
+  const dz = s.upper ? s.h01 - s.h00 : s.h11 - s.h10;
+  return Math.hypot(dx, dz) / STEP;
+}
+
+const isWater = (x, z) => groundHeight(x, z) < WATER_LEVEL;
+
+// Dry enough and gentle enough to stand on: the shoreline and the cliffs stop the player
+function isWalkable(x, z) {
+  return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && groundSlope(x, z) <= MAX_WALKABLE_SLOPE;
+}
+
+// Where a building stands: the lowest ground under its outline, never under the water line
+function lowestGroundUnder(polygons) {
+  let lowest = Infinity;
+  for (const polygon of polygons) {
+    for (const p of polygon.outer) lowest = Math.min(lowest, groundHeight(p.x, p.z));
+  }
+  return Math.max(lowest, SHORE_HEIGHT);
+}
+
+export {
+  TERRAIN_GRID, WATER_LEVEL, SEABED, MAX_WALKABLE_SLOPE,
+  groundHeight, groundSlope, isWater, isWalkable, lowestGroundUnder
+};

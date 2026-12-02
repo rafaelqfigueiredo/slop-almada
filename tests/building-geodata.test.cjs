@@ -32,10 +32,10 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 1732);
+  assert.equal(REAL_BUILDINGS.length, 4396);
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
-    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 100);
+    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 200);
     assert.ok(building.year === 0 || (building.year >= 1600 && building.year <= 2100 && building.year % 10 === 0));
     const points = [];
     assert.ok(building.polygons.length > 0);
@@ -60,7 +60,7 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
     assert.equal(building.cx, (building.minX + building.maxX) / 2);
     assert.equal(building.cz, (building.minZ + building.maxZ) / 2);
   }
-  assert.equal(holes, 6);
+  assert.equal(holes, 8);
 });
 
 test('survey buildings lie inside the world and leave the spawn point open', async () => {

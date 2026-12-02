@@ -55,6 +55,7 @@ function containsBox(polygon, x, z, w, d, cs, sn) {
 // `groundFloor`: the height of the building's shop fronts, the top of its storefronts
 function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor }) {
   const roofY = b.height + 0.22;
+  const baseY = b.baseY ?? 0;
   const streetReserves = [];
   const edges = b.polygons.flatMap((polygon) => polygon.outer.map((a, i, ring) => {
     const c = ring[(i + 1) % ring.length], dx = c.x - a.x, dz = c.z - a.z;
@@ -73,7 +74,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       const x = e.x - e.nx * 0.1, z = e.z - e.nz * 0.1;
       const cs = -e.nz, sn = -e.nx;
       if (blocked(x, z, e.length - 0.1, 0.65, cs, sn, true)) continue;
-      detail.cornices.push({ x, y: roofY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
+      detail.cornices.push({ x, y: roofY + baseY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
     }
   }
 
@@ -99,7 +100,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
         if (!containsBox(polygon, x, z, w + 0.6, d + 0.6, cs, sn) || blocked(x, z, w, d, cs, sn, true)
           || occupied.some((p) => polygonBoxOverlaps(p, x, z, w / 2 + 0.3, d / 2 + 0.3, cs, sn))) continue;
         occupied.push({ outer: boxCorners(x, z, w, d, cs, sn), holes: [] });
-        return { x, y: roofY, z, ry };
+        return { x, y: roofY + baseY, z, ry };
       }
       return null;
     }
@@ -123,7 +124,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
       const w = AWNING_PROJECTION;
       const item = {
-        x: x + e.nx * w / 2, y: groundFloor - 0.05, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
+        x: x + e.nx * w / 2, y: groundFloor - 0.05 + baseY, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
         colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
         // Half of them also hang a projecting blade sign at one end of the shop
         blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0

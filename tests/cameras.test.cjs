@@ -59,7 +59,7 @@ function cameraHarness(entity = {
   window.innerHeight = 900;
   const { CameraSystem } = loadModule(source, {
     globals: { window, document },
-    imports: { 'three/webgpu': { Vector3, PerspectiveCamera } }
+    imports: { 'three/webgpu': { Vector3, PerspectiveCamera }, './terrain.js': { groundHeight: () => 0 } }
   });
   const camera = new CameraSystem(canvas, { getPlayer: () => entity });
   return {

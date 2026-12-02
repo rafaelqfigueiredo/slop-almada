@@ -25,7 +25,7 @@ const trees = loadTrees();
 test('survey tree locations are unique, quantized and inside the world', async () => {
   const REAL_TREES = await trees;
   assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 582 * 2);
+  assert.equal(REAL_TREES.length, 1036 * 2);
   const { WORLD_BOUNDS } = loadModule(readFileSync(join(__dirname, '../js/world-config.js'), 'utf8'));
   const seen = new Set();
   for (let i = 0; i < REAL_TREES.length; i += 2) {

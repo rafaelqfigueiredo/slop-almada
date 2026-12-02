@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { groundHeight } from './terrain.js';
 
 // Chase, action and first-person cameras, with mouse/touch orbit and zoom.
 
@@ -194,11 +195,9 @@ class CameraSystem {
         const height = entity.chaseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
         const horizDist = Math.cos(this.orbitPitchOffset) * dist;
 
-        desiredPos.set(
-          entity.position.x - Math.sin(totalYaw) * horizDist,
-          Math.max(0.65, entity.position.y + height),
-          entity.position.z - Math.cos(totalYaw) * horizDist
-        );
+        const chaseX = entity.position.x - Math.sin(totalYaw) * horizDist;
+        const chaseZ = entity.position.z - Math.cos(totalYaw) * horizDist;
+        desiredPos.set(chaseX, Math.max(groundHeight(chaseX, chaseZ) + 0.65, entity.position.y + height), chaseZ);
 
         // Looks past the entity along the camera's own orbit direction, so dragging the camera around keeps the
         // entity centred (without a drag that is straight ahead of it)
@@ -216,11 +215,9 @@ class CameraSystem {
         const backDist = 2.8;
         const lowY = entity.position.y + 0.92;
 
-        desiredPos.set(
-          entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset,
-          Math.max(0.55, lowY),
-          entity.position.z - Math.cos(entity.heading) * backDist - Math.sin(entity.heading) * sideOffset
-        );
+        const actionX = entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset;
+        const actionZ = entity.position.z - Math.cos(entity.heading) * backDist - Math.sin(entity.heading) * sideOffset;
+        desiredPos.set(actionX, Math.max(groundHeight(actionX, actionZ) + 0.55, lowY), actionZ);
         desiredLook.set(
           entity.position.x + Math.sin(entity.heading) * 3.2,
           entity.position.y + 1.05,
@@ -271,7 +268,7 @@ class CameraSystem {
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
-      this.currentPos.y = Math.max(0.55, this.currentPos.y);
+      this.currentPos.y = Math.max(groundHeight(this.currentPos.x, this.currentPos.z) + 0.55, this.currentPos.y);
     }
 
     this.camera.position.copy(this.currentPos);

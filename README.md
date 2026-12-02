@@ -25,24 +25,38 @@ Then open http://localhost:8000.
   A waypoint inside a building or in the water moves to the nearest street.
   T also travels to the current waypoint when the map is closed.
 
+## The ground
+
+The game walks on real terrain.
+`js/terrain.js` is the one place that knows the ground: `groundHeight(x, z)` gives the height in metres above sea level, and `isWater(x, z)`, `isWalkable(x, z)`, `groundSlope(x, z)` and `lowestGroundUnder(polygons)` answer the rest.
+The terrain mesh, the street ribbons, the buildings, the trees, the camera and the player all read it.
+Land at sea level is the Tagus, drawn as a water plane, and the shoreline and slopes steeper than about 24 degrees stop the player.
+
 ## Regenerating the data
 
-The generators need Node 18 or newer and download from the Overpass API.
+The generators need Node 18 or newer.
+The area is the bbox `38.668,-9.178,38.694,-9.140`, about 3 km by 3 km.
 
 ```sh
-node tools/build-osm.mjs --bbox 38.676,-9.162,38.690,-9.145 --origin 38.6836,-9.1535 --bearing 0 --default-year 1930 --save /tmp/almada.json
-node tools/build-osm-streets.mjs --bbox 38.676,-9.162,38.690,-9.145 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0 --default-year 1930
+node tools/build-osm-streets.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-terrain.mjs --bbox 38.6675,-9.1785,38.6945,-9.1395 --origin 38.6836,-9.1535 --bearing 0 --step 8
 node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836,-9.1535 --bearing 0
 ```
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
-The second writes `js/street-geodata.js`.
-The third writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area so the map keeps working when that grows.
+The second writes `js/street-geodata.*`.
+The third writes `js/terrain-geodata.*`, a height grid every 8 m, padded by about 50 m so no building hangs over its edge.
+The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
 Facade styles follow construction year, and buildings without a year use `--default-year`.
 1930 gives the old town masonry facades.
+
+The OpenStreetMap downloads are split into tiles of about 1.5 km, and every raw response is cached in `~/.cache/slop-almada`, along with the elevation tiles, so reruns work offline.
+Set `SLOP_ALMADA_CACHE` to use another directory.
 
 ## Credits
 
 - Based on [mrdoob/slop-newyork](https://github.com/mrdoob/slop-newyork), MIT licensed.
 - [three.js](https://threejs.org).
 - Map data (c) OpenStreetMap contributors, available under the ODbL.
+- Elevation from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Terrarium encoding), which combine SRTM, NASADEM and national datasets, see the [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).

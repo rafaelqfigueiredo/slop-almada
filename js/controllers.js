@@ -3,14 +3,13 @@ import { WORLD_BOUNDS, SPAWN, isTypingInField } from './world-config.js';
 import { createContactShadowMaterial } from './tsl-materials.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { polygonContact } from './building-collision.js';
+import { groundHeight, isWalkable } from './terrain.js';
 
 // The player on foot: keyboard, touch and gamepad input, movement, jumping and collision with the buildings.
 
 const PLAYER_RADIUS = 0.48;
 const PLAYER_HEIGHT = 1.9;
-const GROUND_HEIGHT = 0;
-
-const walkingGround = () => GROUND_HEIGHT;
+const walkingGround = (_owner, x, z) => groundHeight(x, z);
 
 const circleBody = { car: false, radius: 0 };
 
@@ -139,7 +138,7 @@ class PlayerController {
       shadow,
       crowd,
       rig,
-      position: new THREE.Vector3(SPAWN.x, GROUND_HEIGHT, SPAWN.z),
+      position: new THREE.Vector3(SPAWN.x, groundHeight(SPAWN.x, SPAWN.z), SPAWN.z),
       heading: SPAWN.heading,
       speed: 0,
       verticalVel: 0,
@@ -160,7 +159,7 @@ class PlayerController {
       p.position.z = destination.z;
       p.heading = heading;
     }
-    p.position.y = this.getGroundHeight(p.position.x, p.position.z);
+    p.position.y = groundHeight(p.position.x, p.position.z);
     p.speed = 0;
     p.verticalVel = 0;
     p.jumping = false;
@@ -185,8 +184,10 @@ class PlayerController {
   }
 
   isClear(x, z) {
+    if (!isWalkable(x, z)) return false;
+    const y = groundHeight(x, z);
     for (const c of this.nearColliders(x, z, PLAYER_RADIUS + 0.1)) {
-      if (buildingContact(c, x, GROUND_HEIGHT, z, PLAYER_RADIUS + 0.1)) return false;
+      if (buildingContact(c, x, y, z, PLAYER_RADIUS + 0.1)) return false;
     }
     return true;
   }
@@ -205,8 +206,8 @@ class PlayerController {
     return null;
   }
 
-  getGroundHeight(x, z) {
-    return GROUND_HEIGHT;
+  getGroundHeight(x = this.player.position.x, z = this.player.position.z) {
+    return groundHeight(x, z);
   }
 
   // Static colliders within `r` of (x, z), kept in their original order and indexed once into 48 m cells.
@@ -274,11 +275,24 @@ class PlayerController {
     }
   }
 
+  layShadowOnGround() {
+    const p = this.player, x = p.position.x, z = p.position.z;
+    const gx = (groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z)) / 1;
+    const gz = (groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5)) / 1;
+    const sin = Math.sin(p.heading), cos = Math.cos(p.heading);
+    this._shadowUp ??= new THREE.Vector3(0, 1, 0);
+    this._shadowNormal ??= new THREE.Vector3();
+    this._shadowNormal.set(-gx * cos + gz * sin, 1, -gx * sin - gz * cos).normalize();
+    p.shadow.quaternion.setFromUnitVectors(this._shadowUp, this._shadowNormal);
+  }
+
   poseCharacter(dt) {
     const p = this.player;
-    const air = p.position.y - GROUND_HEIGHT;
+    const groundY = groundHeight(p.position.x, p.position.z);
+    const air = p.position.y - groundY;
     const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
-    p.shadow.position.y = GROUND_HEIGHT - p.position.y + 0.02;
+    p.shadow.position.y = groundY - p.position.y + 0.02;
+    this.layShadowOnGround();
     const shadowScale = Math.max(0.45, 1 - Math.max(0, jumpAir) * 0.35);
     p.shadow.scale.set(shadowScale, shadowScale, 1);
     p.rig.update(dt, p.position.x, p.position.z, p.heading, walkingGround, this, jumpAir);
@@ -318,9 +332,18 @@ class PlayerController {
     const cosH = Math.cos(p.heading);
     const nextX = prevX + sinH * p.speed * dt;
     const nextZ = prevZ + cosH * p.speed * dt;
-    p.position.x = nextX;
-    p.position.z = nextZ;
+    const reach = Math.sign(p.speed) * PLAYER_RADIUS;
+    const canStand = (x, z) => isWalkable(x, z) && isWalkable(x + sinH * reach, z + cosH * reach);
+    const stepped = canStand(nextX, nextZ) ? [nextX, nextZ]
+      : canStand(nextX, prevZ) ? [nextX, prevZ]
+        : canStand(prevX, nextZ) ? [prevX, nextZ] : [prevX, prevZ];
+    p.position.x = stepped[0];
+    p.position.z = stepped[1];
     this.resolveHorizontalCollision(p.position, PLAYER_RADIUS);
+    if (!isWalkable(p.position.x, p.position.z)) {
+      p.position.x = prevX;
+      p.position.z = prevZ;
+    }
 
     // Prevent phantom speed buildup when blocked head-on by a building or the edge of the world
     if (Math.abs(p.position.x - nextX) > 1e-6 || Math.abs(p.position.z - nextZ) > 1e-6) {
@@ -329,7 +352,8 @@ class PlayerController {
       else if (p.speed < 0 && actualFwd > p.speed) p.speed = Math.min(0, actualFwd);
     }
 
-    const groundY = GROUND_HEIGHT;
+    const groundY = groundHeight(p.position.x, p.position.z);
+    if (!p.jumping && !(p.jumpPrep > 0)) p.position.y = groundY;
     const JumpLeadTime = 0.085;
     if (this.keys.up && p.position.y <= groundY + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
       p.jumpPrep = JumpLeadTime;

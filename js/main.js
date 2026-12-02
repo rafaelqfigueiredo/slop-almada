@@ -14,6 +14,7 @@ import { MAP_WATER, MAP_ISLANDS, MAP_GREEN, MAP_PLACES } from './map-geodata.js'
 import { MapView } from './map-view.js';
 import { resolveTravelTarget } from './map-travel.js';
 import { buildGround } from './ground.js';
+import { buildWater } from './water.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetTrees } from './street-trees.js';
 import { PlayerController } from './controllers.js';
@@ -125,6 +126,7 @@ async function initApp() {
   // 3. Build the ground, the buildings and the trees
   await showLoadingStage('Laying out streets...', 'ground');
   buildGround(scene);
+  buildWater(scene);
   markInit('ground');
   await showLoadingStage('Generating building footprints and facades...', 'blocks');
   const cityBlocks = buildCityBlocks(scene);
