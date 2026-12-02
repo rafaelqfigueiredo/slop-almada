@@ -30,6 +30,10 @@ import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 import { createPigeons } from './pigeons.js';
 import { createCrowd } from './crowd.js';
+import { createTramCorridor } from './tram-corridor.js';
+import { buildRoadNetwork } from './traffic-lanes.js';
+import { buildParkedCars } from './parked-cars.js';
+import { createTraffic } from './traffic.js';
 import { SHOPS } from './shop-geodata.js';
 import { groundHeight, isWater, isWalkable } from './terrain.js';
 
@@ -142,6 +146,14 @@ async function initApp() {
   await showLoadingStage('Planting trees...', 'trees');
   const trees = buildStreetTrees(scene, cityBlocks.colliders);
   markInit('trees');
+  const tramCorridor = createTramCorridor();
+  const roadNetwork = buildRoadNetwork(STREETS, { carve: tramCorridor.carve });
+  const junctions = roadNetwork.nodes.filter((node) => node.edges.filter((edge) => !edge.escape).length >= 3);
+  const parkedCars = buildParkedCars(scene, {
+    streets: STREETS, colliders: cityBlocks.colliders, trees: REAL_TREES, carve: tramCorridor.carve, junctions
+  });
+  cityBlocks.colliders.push(...parkedCars.colliders);
+  markInit('parked');
 
   // 4. Initialize the player controller & camera system
   await showLoadingStage('Preparing player and controls...', 'controllers');
@@ -169,12 +181,15 @@ async function initApp() {
   });
   const tram = new TramSystem({ scene, streets: STREETS, heightAt: groundHeight, audio: audioSystem });
   controllerManager.movingObstacles.push(tram);
-  const crowd = createCrowd(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable, shops: SHOPS, places: PLACES, tram });
+  const traffic = createTraffic(scene, { network: roadNetwork, tram });
+  controllerManager.movingObstacles.push(traffic);
+  const crowd = createCrowd(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable, shops: SHOPS, places: PLACES, tram, traffic });
+  traffic.setCrowd(crowd);
   markInit('controllers');
 
   // Static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['AlmadaGround', 'AlmadaBuildings', 'AlmadaTrees']
+  const cullingRoots = ['AlmadaGround', 'AlmadaBuildings', 'AlmadaTrees', 'AlmadaParkedCars']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
@@ -184,7 +199,8 @@ async function initApp() {
   const dynamicRoots = [
     scene.getObjectByName('StoreClusteredLights'),
     controllerManager.player.mesh,
-    tram.vehiclesGroup
+    tram.vehiclesGroup,
+    traffic.group
   ];
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;
@@ -636,6 +652,7 @@ async function initApp() {
 
     gamepadControls.update(dt);
     tram.update(dt, cameraSystem.camera, controllerManager.player.position);
+    traffic.update(dt, cameraSystem.camera, controllerManager.player.position);
     controllerManager.update(dt);
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);

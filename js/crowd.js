@@ -33,7 +33,7 @@ const TAU = Math.PI * 2;
 const wrap = (a) => a - Math.round(a / TAU) * TAU;
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram }) {
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -198,8 +198,9 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     idle.push(walker);
   }
 
-  function buildTramBoxes() {
+  function buildVehicleBoxes() {
     state.boxes.length = 0;
+    if (traffic) traffic.collectBoxes(state.boxes);
     if (!tram) return;
     for (const t of tram.trams) {
       if (t.runner.hidden) continue;
@@ -212,7 +213,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     }
   }
 
-  function tramBoxAt(x, z) {
+  function vehicleBoxAt(x, z) {
     for (const box of state.boxes) {
       const dx = x - box.x, dz = z - box.z;
       const along = dx * box.fx + dz * box.fz, across = dx * box.fz - dz * box.fx;
@@ -223,8 +224,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
   const probe = { x: 0, z: 0 };
 
-  function clearTram(walker, dt) {
-    const hit = tramBoxAt(walker.x, walker.z);
+  function clearVehicles(walker, dt) {
+    const hit = vehicleBoxAt(walker.x, walker.z);
     if (!hit) return;
     const { box, across } = hit;
     const side = across >= 0 ? 1 : -1;
@@ -239,7 +240,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
     const lookS = Math.min(walker.edge.length, walker.s + 1);
     const ahead = pathPoint(walker, lookS, { x: 0, z: 0 });
-    if (tramBoxAt(ahead.x, ahead.z) || tramBoxAt(target.x, target.z)) hold = true;
+    if (vehicleBoxAt(ahead.x, ahead.z) || vehicleBoxAt(target.x, target.z)) hold = true;
 
     const dpx = walker.x - player.x, dpz = walker.z - player.z;
     const playerDistance = Math.hypot(dpx, dpz);
@@ -279,7 +280,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
         walker.heading = walker.pauseLeft > 0 || playerDistance < room ? toPlayer : walker.heading;
       }
     }
-    clearTram(walker, dt);
+    clearVehicles(walker, dt);
     return true;
   }
 
@@ -341,7 +342,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     state.targetTime = timeDensity(presetId);
     state.time += (state.targetTime - state.time) * Math.min(1, dt * POPULATION_EASE);
     forwardOf(camera, cameraForward);
-    buildTramBoxes();
+    buildVehicleBoxes();
 
     const cx = camera.position.x, cz = camera.position.z;
     const attempts = active.length < POOL_SIZE * 0.5 ? SPAWN_ATTEMPTS * 3 : SPAWN_ATTEMPTS;

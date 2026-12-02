@@ -75,6 +75,14 @@ At the end of the line a tram waits out of sight before it comes back.
 A tram is a solid body: the player cannot walk through it, and a tram brakes when the player stands on the track ahead.
 The full-screen map draws the line, the stops with their names, and the trams as they run.
 
+## Cars
+
+Cars drive on the real streets, on the right, and park along the kerbs.
+`js/traffic-lanes.js` reads the street class off the OSM width (12 motorway, 9 primary, 8 secondary, 7 tertiary, 6 residential, 5 living street) and builds a directed lane graph: wide streets are two-way, old-town widths one-way, every lane keeps clear of the tram corridor, and the class sets the speed, from 50 km/h on the bridge approach down to walking pace in the lanes of Almada Velha.
+`js/traffic.js` drives a small pool of cars near the camera over that graph: they ease through every corner on a short curve, keep a gap to the car ahead, cross a junction one at a time, and brake for the player, the crowd and the tram.
+`js/parking.js` plans deterministic parallel-parking spots where the width allows them, away from junctions, trees, buildings and the tram, and `js/parked-cars.js` plants about 1100 parked cars as static instanced meshes with the buildings' own colliders, so nobody walks through them.
+The bodies (`js/car-model.js`) are a hatchback, a sedan and a small van in the tram's box-built style, painted per instance from an everyday Portuguese palette; headlights and taillights come on with the night on the cars being driven.
+
 ## Regenerating the data
 
 The generators need Node 18 or newer.
