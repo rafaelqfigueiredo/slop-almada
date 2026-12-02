@@ -24,6 +24,7 @@ class PlayerController {
   constructor(scene, colliders = []) {
     this.scene = scene;
     this.colliders = colliders;
+    this.movingObstacles = [];
     this._colliderCells = null;
 
     this.keys = { forward: false, backward: false, left: false, right: false, up: false };
@@ -339,6 +340,7 @@ class PlayerController {
         : canStand(prevX, nextZ) ? [prevX, nextZ] : [prevX, prevZ];
     p.position.x = stepped[0];
     p.position.z = stepped[1];
+    for (const obstacle of this.movingObstacles) obstacle.resolveCollision(p.position, PLAYER_RADIUS);
     this.resolveHorizontalCollision(p.position, PLAYER_RADIUS);
     if (!isWalkable(p.position.x, p.position.z)) {
       p.position.x = prevX;

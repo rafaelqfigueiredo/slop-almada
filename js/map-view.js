@@ -14,7 +14,9 @@ const COLORS = {
   casing: '#0d1829',
   gold: '#e6b84a',
   goldSoft: 'rgba(230, 184, 74, 0.55)',
-  outside: 'rgba(5, 10, 20, 0.66)'
+  outside: 'rgba(5, 10, 20, 0.66)',
+  tram: '#01a3e1',
+  tramStop: '#ffffff'
 };
 
 const MAIN_WIDTH = 8;
@@ -44,13 +46,14 @@ const tracePolygons = (path, polygons) => {
 };
 
 class MapView {
-  constructor({ bounds, streets, buildings, trees, water, islands, green, places, popularPlaces = [], player, heightAt, onTravel }) {
+  constructor({ bounds, streets, buildings, trees, water, islands, green, places, popularPlaces = [], tram, player, heightAt, onTravel }) {
     this.bounds = bounds;
     this.streets = streets;
     this.trees = trees;
     this.places = places.filter((p) => p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ);
     this.popularPlaces = popularPlaces.filter((p) => p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ);
     this.selectedPlace = null;
+    this.tram = tram;
     this.player = player;
     this.heightAt = heightAt;
     this.onTravel = onTravel;
@@ -97,7 +100,12 @@ class MapView {
       const kind = street.pedestrian ? 'path' : street.width >= MAIN_WIDTH ? 'main' : street.width >= ROAD_WIDTH ? 'road' : 'lane';
       street.points.forEach(([x, z], i) => (i ? classed[kind].lineTo(x, z) : classed[kind].moveTo(x, z)));
     }
-    return { buildingPath, waterPath, islandPath, greenPath, ...classed };
+    const tramPath = new Path2D();
+    for (const rail of this.tram?.rails ?? []) {
+      if (rail.service === 'siding') continue;
+      rail.points.forEach(([x, z], i) => (i ? tramPath.lineTo(x, z) : tramPath.moveTo(x, z)));
+    }
+    return { buildingPath, waterPath, islandPath, greenPath, tramPath, ...classed };
   }
 
   get size() {
@@ -509,6 +517,12 @@ class MapView {
     stroke(this.paths.lane, 4, COLORS.lane, true);
     stroke(this.paths.road, 6, COLORS.road, true);
     stroke(this.paths.main, 9, COLORS.main, true);
+    stroke(this.paths.tramPath, 3.2, COLORS.tram, true);
+    ctx.setLineDash([2 / scale, 5 / scale]);
+    ctx.strokeStyle = COLORS.tramStop;
+    ctx.lineWidth = 1 / scale;
+    ctx.stroke(this.paths.tramPath);
+    ctx.setLineDash([]);
     ctx.restore();
 
     const treeSize = Math.max(1.6, Math.min(4.5, 3.2 * scale));
@@ -617,6 +631,41 @@ class MapView {
     ctx.restore();
   }
 
+  drawTram(ctx) {
+    if (!this.tram) return;
+    ctx.save();
+    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.letterSpacing = '0.4px';
+    for (const stop of this.tram.stops) {
+      const [sx, sy] = this.toScreen(stop.x, stop.z);
+      ctx.fillStyle = COLORS.tramStop;
+      ctx.strokeStyle = COLORS.tram;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = COLORS.casing;
+      ctx.lineWidth = 3.5;
+      ctx.strokeText(stop.name, sx + 10, sy);
+      ctx.fillStyle = '#bfe9fa';
+      ctx.fillText(stop.name, sx + 10, sy);
+    }
+    for (const position of this.tram.trams()) {
+      const [sx, sy] = this.toScreen(position.x, position.z);
+      ctx.fillStyle = COLORS.tram;
+      ctx.strokeStyle = COLORS.tramStop;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(sx - 3.5, sy - 3.5, 7, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   drawWaypoint(ctx, time) {
     if (!this.waypoint) return;
     const [wx, wy] = this.toScreen(this.waypoint.x, this.waypoint.z);
@@ -705,6 +754,7 @@ class MapView {
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     this.drawPlaces(ctx);
     this.drawPopularPlaces(ctx);
+    this.drawTram(ctx);
     this.drawWaypoint(ctx, time);
     this.drawPlayer(ctx, time);
     this.updateScaleBar();

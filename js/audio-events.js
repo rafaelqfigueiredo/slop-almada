@@ -323,6 +323,42 @@ function wingFlutter(ctx, seed) {
   }, 0.5);
 }
 
+function tramBell(ctx, seed) {
+  const random = randomSource(seed);
+  const strikes = [0, 0.19, 0.4].map((time) => ({ time, level: 0.8 + random() * 0.2 }));
+  const partials = [[1, 1], [2.76, 0.42], [5.4, 0.2]];
+  const base = 760 + random() * 40;
+  return makeBuffer(ctx, 1.25, (t) => {
+    let sound = 0;
+    for (const strike of strikes) {
+      const local = t - strike.time;
+      if (local < 0) continue;
+      const attack = 1 - Math.exp(-local * 3000);
+      for (const [ratio, level] of partials) {
+        sound += Math.sin(TAU * base * ratio * local) * level * strike.level * attack * Math.exp(-local * (7 + ratio * 4));
+      }
+    }
+    return sound + (random() * 2 - 1) * 0.01;
+  }, 0.6);
+}
+
+function tramHum(ctx, seed) {
+  const random = randomSource(seed);
+  const duration = 2.5;
+  const lowCoefficient = 1 - Math.exp(-TAU * 220 / ctx.sampleRate);
+  const highCoefficient = 1 - Math.exp(-TAU * 40 / ctx.sampleRate);
+  let low = 0, high = 0;
+  return makeBuffer(ctx, duration, (t) => {
+    const noise = random() * 2 - 1;
+    low += (noise - low) * lowCoefficient;
+    high += (noise - high) * highCoefficient;
+    const window = Math.sin(Math.PI * t / duration) ** 2;
+    const motor = Math.sin(TAU * 118 * t) * 0.5 + Math.sin(TAU * 236 * t) * 0.28 + Math.sin(TAU * 354 * t + 0.6) * 0.14;
+    const rumble = (low - high) * 5;
+    return (motor * (0.8 + 0.2 * Math.sin(TAU * 3.1 * t)) + rumble) * window;
+  }, 0.5);
+}
+
 export function createEventResources(ctx, resources) {
   const speakers = [
     { pitch: 99, formants: 0.88, breath: 0.06 }, { pitch: 119, formants: 0.94, breath: 0.10 },
@@ -342,6 +378,8 @@ export function createEventResources(ctx, resources) {
     pigeonCoo: cooLoop(ctx, 71),
     flutters: [0, 1, 2].map((i) => wingFlutter(ctx, 601 + i)),
     gusts: gustBuffer(ctx),
+    tramBells: [301, 302].map((seed) => tramBell(ctx, seed)),
+    tramHums: [311, 312].map((seed) => tramHum(ctx, seed)),
     signalTick: signal(ctx, false),
     signalWalk: signal(ctx, true)
   };
@@ -351,7 +389,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, flutter: 0.5 };
+  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, flutter: 0.5, tramBell: 0.3, tramHum: 0.16 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -421,6 +459,10 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
     play(resources.flutters[Math.floor(random() * resources.flutters.length)], start, 0.92 + random() * 0.16);
   } else if (kind === 'horn') {
     play(resources.horns[Math.floor(random() * resources.horns.length)], start, 0.94 + random() * 0.12);
+  } else if (kind === 'tramBell') {
+    play(resources.tramBells[Math.floor(random() * resources.tramBells.length)], start, 0.97 + random() * 0.06);
+  } else if (kind === 'tramHum') {
+    play(resources.tramHums[Math.floor(random() * resources.tramHums.length)], start);
   } else if (kind === 'crash') {
     const severity = clamp(finite(options.severity, intensity));
     const variant = Math.floor(random() * resources.crashes.body.length);

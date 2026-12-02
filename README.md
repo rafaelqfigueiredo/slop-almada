@@ -65,6 +65,15 @@ Every pattern settles to its average colour at a distance.
 One instanced mesh draws all birds, with the wing flap and head bobs done in the vertex shader (`js/pigeon-model.js`), and flocks beyond about 170 m are not simulated or drawn.
 The sound is a quiet cooing near an idle flock and a wing flutter when one scatters, both in the audio modules and muted with the rest of the sound.
 
+## The tram
+
+The Metro Transportes do Sul surface tram runs from Cacilhas along the main avenue through 25 de Abril, Gil Vicente, Sao Joao Baptista and Almada to Bento Goncalves and Ramalha, and on over the viaduct west of Ramalha towards the Universidade at the western edge of the world.
+Four articulated trams (two per direction) run the line back and forth at up to 43 km/h, brake into every stop, wait there and ring a bell when they leave.
+At the end of the line a tram waits out of sight before it comes back.
+`js/tram.js` runs them, `js/tram-schedule.js` is the timetable state machine, `js/tram-track.js` samples a route over the ground, and `js/tram-infrastructure.js`, `js/tram-stops.js` and `js/tram-vehicle.js` build the trackbed, platforms and trams.
+A tram is a solid body: the player cannot walk through it, and a tram brakes when the player stands on the track ahead.
+The full-screen map draws the line, the stops with their names, and the trams as they run.
+
 ## Regenerating the data
 
 The generators need Node 18 or newer.
@@ -77,6 +86,7 @@ node tools/build-terrain.mjs --bbox 38.6675,-9.1785,38.6945,-9.1395 --origin 38.
 node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-places.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-shops.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-osm-tram.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 ```
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
@@ -84,7 +94,7 @@ The second writes `js/street-geodata.*`: the street ways with their pedestrian, 
 It runs a second Overpass query for the paved areas and the shoreline, cached next to the others.
 The third writes `js/terrain-geodata.*`, a height grid every 8 m, padded by about 50 m so no building hangs over its edge.
 The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
-The fifth writes `js/places-geodata.js`, the ranked popular places, and the sixth `js/shop-geodata.js`, the shop names.
+The fifth writes `js/places-geodata.js`, the ranked popular places, the sixth `js/shop-geodata.js`, the shop names, and the seventh `js/tram-geodata.js`: the light rail tracks, the stations with their platforms, and the two service routes between Cacilhas and the western edge of the world, planned over the track network.
 Facade colours, azulejo tiling and details are chosen per building from its position, not from its construction year.
 
 The OpenStreetMap downloads are split into tiles of about 1.5 km, and every raw response is cached in `~/.cache/slop-almada`, along with the elevation tiles and the Wikidata answers, so reruns work offline.

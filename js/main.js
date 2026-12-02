@@ -8,6 +8,8 @@ import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { isTypingInField, WORLD_BOUNDS } from './world-config.js';
 import { STREETS } from './street-geodata.js';
+import { TRAM_RAILS, TRAM_STOPS } from './tram-geodata.js';
+import { TramSystem } from './tram.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { MAP_WATER, MAP_ISLANDS, MAP_GREEN, MAP_PLACES } from './map-geodata.js';
@@ -164,6 +166,8 @@ async function initApp() {
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted) audioSystem.dispose();
   });
+  const tram = new TramSystem({ scene, streets: STREETS, heightAt: groundHeight, audio: audioSystem });
+  controllerManager.movingObstacles.push(tram);
   markInit('controllers');
 
   // Static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters (scene-culling.js)
@@ -177,7 +181,8 @@ async function initApp() {
   // Tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
   const dynamicRoots = [
     scene.getObjectByName('StoreClusteredLights'),
-    controllerManager.player.mesh
+    controllerManager.player.mesh,
+    tram.vehiclesGroup
   ];
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;
@@ -401,6 +406,7 @@ async function initApp() {
     green: MAP_GREEN,
     places: MAP_PLACES.filter((place) => place.kind === 'district'),
     popularPlaces: PLACES,
+    tram: { rails: TRAM_RAILS, stops: TRAM_STOPS, trams: () => tram.tramPositions() },
     player: () => controllerManager.player,
     heightAt: (x, z) => controllerManager.getGroundHeight(x, z),
     onTravel: (waypoint) => travelTo(waypoint)
@@ -604,6 +610,7 @@ async function initApp() {
     elapsed += dt;
 
     gamepadControls.update(dt);
+    tram.update(dt, cameraSystem.camera, controllerManager.player.position);
     controllerManager.update(dt);
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);

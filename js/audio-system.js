@@ -243,8 +243,9 @@ class CityAudioSystem {
   }
 
   emit(kind, source, options = {}) {
+    if (!this.ready || !this.enabled || this.context?.state !== 'running') return false;
     const now = this.context.currentTime;
-    const range = 22;
+    const range = options.range ?? 22;
     if (Math.hypot(source.x - this.listener.x, source.y - this.listener.y, source.z - this.listener.z) > range) return false;
     if (this.events.length >= this.limits.events) return false;
     const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics, 1.8, 0, false);

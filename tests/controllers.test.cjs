@@ -155,6 +155,7 @@ function walkingHarness(colliders = [], position = { x: 0, y: 0, z: 0 }) {
     crowd: { begin() {}, add() {}, end() {} }
   };
   controller.colliders = colliders;
+  controller.movingObstacles = [];
   controller.player = player;
   return { ...harness, player };
 }
@@ -193,6 +194,14 @@ test('a wall stops the player without building up phantom speed, and backing awa
   key('keydown', 'KeyS');
   controller.updatePlayer(1 / 60);
   assert.ok(player.speed < 0 && player.position.z < -0.48);
+});
+
+test('a moving obstacle pushes the walking player out before the buildings are checked', () => {
+  const { controller, player, key } = walkingHarness([], { x: 0, y: 0, z: 0 });
+  controller.movingObstacles.push({ resolveCollision(position, radius) { position.z = Math.min(position.z, 2 - radius); } });
+  key('keydown', 'KeyW');
+  for (let i = 0; i < 120; i++) controller.updatePlayer(1 / 60);
+  assert.ok(player.position.z <= 2 - 0.48 + 1e-9);
 });
 
 test('the player never ends up inside a building polygon with a courtyard', () => {
