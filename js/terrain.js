@@ -11,9 +11,11 @@ const SEABED = -0.6;
 const SHORE_HEIGHT = 0.25;
 const WALKABLE_MARGIN = 0.1;
 const MAX_WALKABLE_SLOPE = 0.45;
+const RELIEF_SCALE = 0.7;
 
 const RAW_GROUND = /[?&]raw\b/.test(globalThis.location?.search ?? '');
-const TERRAIN_GRID = RAW_GROUND ? SOURCE_GRID : { ...SOURCE_GRID, heights: conditionStreets(SOURCE_GRID, STREETS) };
+const scaledGrid = { ...SOURCE_GRID, heights: Float32Array.from(SOURCE_GRID.heights, (h) => (h > SHORE_HEIGHT ? SHORE_HEIGHT + (h - SHORE_HEIGHT) * RELIEF_SCALE : h)) };
+const TERRAIN_GRID = RAW_GROUND ? SOURCE_GRID : { ...scaledGrid, heights: conditionStreets(scaledGrid, STREETS) };
 
 const STAIRS = createStairIndex(STREETS);
 
