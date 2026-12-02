@@ -6,20 +6,15 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
-import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS } from './city-config.js';
-import { buildCityGrid } from './city-grid.js';
-import { buildBoroughs } from './boroughs.js';
-import { buildLandmarks } from './landmarks.js';
+import { isTypingInField } from './world-config.js';
+import { buildGround } from './ground.js';
 import { buildCityBlocks } from './buildings.js';
-import { buildStreetDetails } from './street-details.js';
-import { createTrafficSystem, createHighwayTraffic } from './traffic.js';
-import { buildRoadPaint } from './road-paint.js';
-import { ThirdPersonControllerManager } from './controllers.js';
+import { buildStreetTrees } from './street-trees.js';
+import { PlayerController } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
-import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 
@@ -36,9 +31,8 @@ async function initApp() {
   // the stylesheet animates). The fill glides through a stage as a compositor transition, so it keeps moving while the
   // stage's synchronous work blocks the main thread, at the pace the earlier stages ran at on this machine.
   const STAGE_MS = {
-    data: 1800, renderer: 50, lighting: 60, cityGrid: 1800, boroughs: 560, landmarks: 200, blocks: 2100,
-    streetDetails: 2200, traffic: 860, roadPaint: 170, controllers: 50, culling: 730, ui: 50, postFX: 60,
-    compile: 3900, warmup: 1950, gpu: 300
+    data: 1500, renderer: 50, lighting: 60, ground: 100, blocks: 1200, trees: 300, controllers: 50, culling: 300,
+    ui: 50, postFX: 60, compile: 2500, warmup: 1200, gpu: 300
   };
   const stageNames = Object.keys(STAGE_MS);
   const totalStageMs = stageNames.reduce((sum, name) => sum + STAGE_MS[name], 0);
@@ -111,7 +105,7 @@ async function initApp() {
     renderer.dispose();
     renderer.domElement.remove();
     if (loadingFill) loadingFill.parentElement.style.visibility = 'hidden';
-    if (loadingStatus) loadingStatus.textContent = 'Slop New York needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.';
+    if (loadingStatus) loadingStatus.textContent = 'Almada needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.';
     return;
   }
   markInit('renderer');
@@ -122,75 +116,25 @@ async function initApp() {
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
-  // 3. Build Manhattan Geography, Iconic Landmarks, Blocks, Street Details & Traffic
-  await showLoadingStage('Building streets, parks and waterfronts...', 'cityGrid');
-  const cityGrid = buildCityGrid(scene);
-  markInit('cityGrid');
-  await showLoadingStage('Building bridges and surrounding boroughs...', 'boroughs');
-  const boroughs = buildBoroughs(scene, { sidewalks: cityGrid.sidewalks });
-  markInit('boroughs');
-  await showLoadingStage('Building landmarks...', 'landmarks');
-  const { colliders: landmarkColliders } = buildLandmarks(scene);
-  markInit('landmarks');
+  // 3. Build the ground, the buildings and the trees
+  await showLoadingStage('Laying out streets...', 'ground');
+  buildGround(scene);
+  markInit('ground');
   await showLoadingStage('Generating building footprints and facades...', 'blocks');
-  const cityBlocks = buildCityBlocks(scene, landmarkColliders);
+  const cityBlocks = buildCityBlocks(scene);
   markInit('blocks');
-  const allColliders = [...landmarkColliders, ...cityBlocks.colliders, ...boroughs.colliders, ...(cityGrid.colliders || [])];
+  await showLoadingStage('Planting trees...', 'trees');
+  const trees = buildStreetTrees(scene, cityBlocks.colliders);
+  markInit('trees');
 
-  await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
-  const streetDetails = buildStreetDetails(scene, allColliders);
-  markInit('streetDetails');
-  await showLoadingStage('Creating traffic and pedestrian routes...', 'traffic');
-  // Buildings turned along non-grid streets have oriented colliders whose world bounds reach past their lots: they stay
-  // inside the property line anyway, so the road network (lanes & sidewalks) doesn't need them.
-  // Elevated building sections that clear even a bus don't obstruct ground traffic.
-  const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
-    ...cityGrid.footprints,
-    ...streetDetails.footprints,
-    ...allColliders.filter((c) => !c.obb && (c.minY ?? 0) < 3.5)
-  ], streetDetails.signalIntersections);
-  markInit('traffic');
-  const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
-  await showLoadingStage('Adding road markings...', 'roadPaint');
-  buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
-  markInit('roadPaint');
-
-  // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
-  await showLoadingStage('Preparing player, vehicles and controls...', 'controllers');
-  const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
-  // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
-  trafficSystem.setWorld({
-    ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
-    colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
-    contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
-  });
-  // Reuse teleport placement so saved players return at rest, close to their last positions.
-  try {
-    const saved = JSON.parse(localStorage.getItem('nyc-player-state'));
-    if (saved?.version === 1) {
-      for (const mode of Object.keys(controllerManager.entities)) {
-        const p = saved.entities?.[mode];
-        if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
-        controllerManager.setMode(mode);
-        controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
-      }
-      controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'car');
-    }
-  } catch { /* Missing or unavailable storage does not prevent playing. */ }
-
-  function savePlayerState() {
-    try {
-      const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
-        x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading
-      }]));
-      localStorage.setItem('nyc-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
-    } catch { /* Storage may be disabled or full. */ }
-  }
+  // 4. Initialize the player controller & camera system
+  await showLoadingStage('Preparing player and controls...', 'controllers');
+  const controllerManager = new PlayerController(scene, cityBlocks.colliders);
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
   const touchControls = new TouchControls(controllerManager);
   const soundButton = document.getElementById('btn-sound');
-  const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails }, {
+  const audioSystem = new CityAudioSystem({ controllerManager }, {
     onStateChange: updateSoundButton
   });
   function updateSoundButton() {
@@ -203,31 +147,23 @@ async function initApp() {
   }
   soundButton?.addEventListener('click', () => audioSystem.setEnabled(!audioSystem.enabled));
   updateSoundButton();
-  // pagehide also covers navigation away on mobile; preserve the context across back-forward cache restores.
   window.addEventListener('pagehide', (event) => {
-    savePlayerState();
     if (!event.persisted) audioSystem.dispose();
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) savePlayerState(); });
   markInit('controllers');
 
-  // Island-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
-  // (scene-culling.js)
+  // Static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['ManhattanCityGrid', 'ManhattanCityBlocks', 'ManhattanStreetDetails', 'ManhattanLandmarks', 'Boroughs', 'RoadMarkings']
+  const cullingRoots = ['AlmadaGround', 'AlmadaBuildings', 'AlmadaTrees']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
-  // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
+  // Tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
   const dynamicRoots = [
-    trafficSystem.group,
-    highwayTraffic.group,
     scene.getObjectByName('StoreClusteredLights'),
-    scene.getObjectByName('StreetClusteredLights'),
-    ...Object.values(controllerManager.entities).map((entity) => entity.mesh),
-    controllerManager.entities.cyclist.helmet
+    controllerManager.player.mesh
   ];
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;
@@ -304,45 +240,20 @@ async function initApp() {
   const renderPipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
 
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
-  const modeButtons = document.querySelectorAll('[data-mode]');
   const cameraButtons = document.querySelectorAll('[data-camera]');
   const timeButtons = document.querySelectorAll('[data-time]');
-  const teleportButtons = document.querySelectorAll('[data-teleport]');
   const hudToggleBtn = document.getElementById('btn-toggle-hud');
-  const modeSwitch = document.getElementById('mode-switch');
-  touchControls.onAvailabilityChange = placeModeIndicator;
 
   const elFps = document.getElementById('hud-fps');
-  const elMode = document.getElementById('hud-active-mode');
   const elCamera = document.getElementById('hud-active-camera');
-  const elSpeed = document.getElementById('hud-speed');
-  const elSpeedMeter = document.getElementById('hud-speed-meter');
-  const elAltitude = document.getElementById('hud-altitude');
-  const elLocation = document.getElementById('hud-location');
   const elControlsHint = document.getElementById('hud-controls-hint');
-  const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
-    onCycleMode: (step) => {
-      const modes = ['person', 'car', 'cyclist', 'helicopter'];
-      selectMode(modes[(modes.indexOf(controllerManager.activeMode) + step + modes.length) % modes.length]);
-    },
-    onCycleCamera: cycleCamera,
-    onToggleMap: () => mapSystem.toggleFullMap(!mapSystem.isFullMapOpen),
-    onCloseMap: () => mapSystem.toggleFullMap(false)
-  });
+  const gamepadControls = new GamepadControls(controllerManager, cameraSystem, { onCycleCamera: cycleCamera });
 
-  // Keyboard guide for each mode: [keys, action]
-  const controlHints = {
-    person: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']],
-    car: [[['W', 'S'], 'Drive / Reverse'], [['A', 'D'], 'Steer'], [['B'], 'Horn'], [['Drag'], 'Orbit']],
-    cyclist: [[['W', 'S'], 'Pedal / Brake'], [['Space'], 'Brake'], [['A', 'D'], 'Lean & Turn'], [['Drag'], 'Orbit']],
-    helicopter: [[['W', 'S'], 'Pitch'], [['A', 'D'], 'Yaw'], [['Space', 'E'], 'Ascend'], [['Q', 'C'], 'Descend']]
-  };
-  // Top speeds in mph (controllers.js caps them at 8.2, 36, 19 & 52 m/s): full scale of the speed meter
-  const topSpeedMph = { person: 18, car: 81, cyclist: 43, helicopter: 116 };
+  const controlHints = [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']];
 
-  function renderControlHints(mode) {
+  function renderControlHints() {
     if (!elControlsHint) return;
-    const items = (controlHints[mode] || []).map(([keys, action]) => {
+    const items = controlHints.map(([keys, action]) => {
       const item = document.createElement('span');
       item.className = 'hint';
       for (const key of keys) {
@@ -359,41 +270,12 @@ async function initApp() {
     elControlsHint.replaceChildren(...items);
   }
 
-  // The taxi-yellow pill under the selected mode glides from button to button
-  function placeModeIndicator() {
-    const active = modeSwitch ? modeSwitch.querySelector('.mode-btn.active') : null;
-    if (!active) return;
-    modeSwitch.style.setProperty('--ind-x', `${active.offsetLeft}px`);
-    modeSwitch.style.setProperty('--ind-w', `${active.offsetWidth}px`);
-  }
-
-  function selectMode(mode) {
-    controllerManager.setMode(mode);
-    touchControls.setMode(controllerManager.activeMode);
-    gamepadControls.reset();
-    modeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
-    });
-    document.body.dataset.mode = mode;
-    placeModeIndicator();
-    const ent = controllerManager.getActiveEntity();
-    if (elMode) elMode.textContent = ent.label;
-    renderControlHints(mode);
-
-    // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
-    const currentCam = cameraSystem.getActivePreset();
-    if (currentCam.category !== 'follow') {
-      selectCamera('chase', false);
-    }
-  }
-
   function selectCamera(camId, snap = false) {
     cameraSystem.setCameraPreset(camId, snap);
     cameraButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-camera') === camId);
     });
-    const preset = cameraSystem.getActivePreset();
-    if (elCamera) elCamera.textContent = preset.name;
+    if (elCamera) elCamera.textContent = cameraSystem.getActivePreset().name;
   }
 
   // Steps through CAMERA_PRESETS (V / Shift+V, and the arrows either side of the camera name)
@@ -456,12 +338,6 @@ async function initApp() {
     });
   });
 
-  modeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectMode(btn.getAttribute('data-mode'));
-    });
-  });
-
   cameraButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       selectCamera(btn.getAttribute('data-camera'), true);
@@ -480,100 +356,11 @@ async function initApp() {
     });
   });
 
-  // A mouse click mustn't leave the focus on a HUD button, or Space (jump / ascend) and Enter would press it again
+  // A mouse click mustn't leave the focus on a HUD button, or Space (jump) and Enter would press it again
   document.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('button') : null;
     if (btn && e.detail > 0) btn.blur();
   });
-
-  // Where you are: the place's name over its street corner, drawn as a pair of NYC street-name signs
-  const roadNames = new Set(ROADS.map((r) => r.name));
-  const placeNames = new Set(NYC_LANDMARKS.map((l) => l.name));
-  let locationText = '';
-  function renderLocation(label) {
-    if (!elLocation || label === locationText) return;
-    locationText = label;
-    let place = '';
-    let streets = label;
-    const split = label.indexOf(' · ');
-    if (split >= 0) {
-      place = label.slice(0, split);
-      streets = label.slice(split + 3);
-    } else if (placeNames.has(label) || (!label.includes(' & ') && !roadNames.has(label))) {
-      place = label;
-      streets = '';
-    }
-    const nodes = [];
-    if (place) {
-      const el = document.createElement('div');
-      el.className = 'location-place';
-      el.textContent = place;
-      nodes.push(el);
-    }
-    if (streets) {
-      const row = document.createElement('div');
-      row.className = 'location-signs';
-      if (streets.startsWith('near ')) {
-        streets = streets.slice(5);
-        const near = document.createElement('span');
-        near.className = 'location-near';
-        near.textContent = 'near';
-        row.appendChild(near);
-      }
-      for (const name of streets.split(' & ')) {
-        const sign = document.createElement('span');
-        sign.className = 'street-sign';
-        sign.textContent = name;
-        row.appendChild(sign);
-      }
-      nodes.push(row);
-    }
-    elLocation.replaceChildren(...nodes);
-  }
-
-  function teleportTo(x, z, heading = Math.PI) {
-    const destination = controllerManager.teleportActiveTo(x, z, heading);
-    touchControls.reset();
-    gamepadControls.reset();
-    cameraSystem.resetForTeleport();
-    selectCamera('chase', true);
-    mapSystem.waypoint = {
-      x: destination.x,
-      z: destination.z,
-      name: getLocationLabel(destination.x, destination.z)
-    };
-    return destination;
-  }
-
-  const mapSystem = new NYCMapSystem({
-    controllerManager,
-    cameraSystem,
-    allBlocks: cityBlocks.allBlocks,
-    onToggle: (open) => {
-      controllerManager.resetInput();
-      touchControls.setEnabled(!open);
-      gamepadControls.setEnabled(!open);
-      const mapHint = document.getElementById('fullmap-hover-info');
-      if (open && touchControls.available && mapHint) {
-        mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
-      }
-    },
-    onTeleport: teleportTo
-  });
-
-  teleportButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-teleport');
-      const loc = TELEPORT_LOCATIONS[key];
-      if (loc) {
-        teleportTo(loc.x, loc.z, loc.heading);
-      }
-      closePopovers();
-    });
-  });
-
-  const openMapBtn = document.getElementById('btn-open-map');
-  if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
 
   if (hudToggleBtn) {
     hudToggleBtn.addEventListener('click', () => {
@@ -586,39 +373,18 @@ async function initApp() {
     });
   }
 
-  // Global keyboard shortcuts for modes (1-4), cameras (V / 5-0), and HUD (H)
+  // Global keyboard shortcuts for cameras (V / 1-3), sound (N) and HUD (H)
   window.addEventListener('keydown', (e) => {
     if (isTypingInField(e)) return;
     switch (e.code) {
       case 'Digit1':
-        selectMode('person');
-        break;
-      case 'Digit2':
-        selectMode('car');
-        break;
-      case 'Digit3':
-        selectMode('cyclist');
-        break;
-      case 'Digit4':
-        selectMode('helicopter');
-        break;
-      case 'Digit5':
         selectCamera('chase', true);
         break;
-      case 'Digit6':
+      case 'Digit2':
         selectCamera('action', true);
         break;
-      case 'Digit7':
+      case 'Digit3':
         selectCamera('pov', true);
-        break;
-      case 'Digit8':
-        selectCamera('fifthAve', true);
-        break;
-      case 'Digit9':
-        selectCamera('timesSquare', true);
-        break;
-      case 'Digit0':
-        selectCamera('chryslerGCT', true);
         break;
       case 'KeyV':
         cycleCamera(e.shiftKey ? -1 : 1);
@@ -629,28 +395,17 @@ async function initApp() {
       case 'KeyN':
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) audioSystem.setEnabled(!audioSystem.enabled);
         break;
-      case 'KeyB':
-        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !mapSystem.isFullMapOpen) audioSystem.honk(controllerManager.getActiveEntity());
-        break;
     }
   });
 
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    placeModeIndicator();
-    if (mapSystem.isFullMapOpen) {
-      mapSystem.resizeFullCanvas();
-      mapSystem.renderFullMap();
-    }
   });
 
-  // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
-  selectMode(controllerManager.activeMode);
+  renderControlHints();
   selectCamera('chase', true);
-  selectTime('golden', true);
-  // the web fonts change the buttons' widths once they arrive
-  if (document.fonts) document.fonts.ready.then(placeModeIndicator);
+  selectTime('midday', true);
   markInit('ui');
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
@@ -737,7 +492,6 @@ async function initApp() {
   let elapsed = 0;
   let frameCount = 0;
   let fpsTimer = 0;
-  let nextPlayerSave = 0;
   let warmedUp = false; // see the first frame below
 
   if (elFps) elFps.textContent = '60';
@@ -748,35 +502,17 @@ async function initApp() {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     elapsed += dt;
 
-    // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
-    controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    controllerManager.update(dt);
     cameraSystem.update(dt, elapsed);
-    streetDetails.signalClock.value = elapsed;
-    trafficSystem.update(
-      dt,
-      elapsed,
-      cameraSystem.currentPos,
-      controllerManager.getActiveEntity(),
-      controllerManager.activeMode,
-      cameraSystem.camera
-    );
-    highwayTraffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity(), controllerManager.activeMode);
-    if (!document.hidden && now >= nextPlayerSave) {
-      savePlayerState();
-      nextPlayerSave = now + 5000;
-    }
-    if (boroughs.update) boroughs.update(elapsed); // Roosevelt Island Tramway cabins
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
-    if (streetDetails.update) streetDetails.update(cameraSystem.camera);
+    trees.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     colorGrade.update();
-    mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
     if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
-    // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
-    for (const root of dynamicRoots) root.updateMatrixWorld();
+    for (const root of dynamicRoots) root?.updateMatrixWorld();
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
     if (!warmedUp) {
@@ -816,30 +552,17 @@ async function initApp() {
       });
     }
 
-    // Telemetry uses wall time, not the clamped simulation step, so slow frames and high-refresh displays report
-    // their actual frame rate (updates DOM every 250ms).
+    // Telemetry uses wall time, not the clamped simulation step (updates DOM every 250ms).
     frameCount++;
     fpsTimer += Math.max(0, rawDt);
     if (fpsTimer >= 0.25) {
       const currentFps = Math.round(frameCount / fpsTimer);
       frameCount = 0;
       fpsTimer = 0;
-
-      const activeEnt = controllerManager.getActiveEntity();
-      const mode = controllerManager.activeMode;
-      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
-      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
-
       if (elFps) {
         elFps.textContent = String(currentFps);
         elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
       }
-      if (elSpeed) elSpeed.textContent = String(mph);
-      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
-      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
-      // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
-      const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
-      renderLocation(getLocationLabel(where.x, where.z));
     }
   });
 }

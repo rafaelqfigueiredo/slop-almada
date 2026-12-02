@@ -69,7 +69,6 @@ class TouchControls {
       if (document.hidden) this.reset();
     });
 
-    this.setMode(controllerManager.activeMode || 'car');
     this.updateAvailability();
   }
 
@@ -91,20 +90,6 @@ class TouchControls {
     this.enabled = Boolean(enabled);
     if (!this.enabled) this.reset();
     if (this.root) this.root.hidden = !this.enabled || !this.available;
-  }
-
-  setMode(mode) {
-    if (!['person', 'car', 'cyclist', 'helicopter'].includes(mode)) return;
-    this.reset();
-    if (!this.root) return;
-    const labels = { up: mode === 'helicopter' ? 'Ascend' : 'Jump', down: 'Descend' };
-    for (const button of this.buttons) {
-      const action = button.getAttribute('data-touch-action');
-      button.hidden = (action === 'up' && mode !== 'person' && mode !== 'helicopter') || (action === 'down' && mode !== 'helicopter');
-      button.setAttribute('aria-label', labels[action]);
-      const label = this.root.querySelector(`[data-touch-label="${action}"]`);
-      if (label) label.textContent = labels[action];
-    }
   }
 
   moveStick(event) {

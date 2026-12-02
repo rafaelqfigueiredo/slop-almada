@@ -126,30 +126,6 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
   });
 }
 
-test('mode changes clear touches and expose the relevant actions', () => {
-  const { controls, stick, buttons, labels, input } = harness();
-  assert.equal(labels.up.textContent, 'Jump');
-  assert.equal(buttons.up.hidden, false);
-  assert.equal(buttons.down.hidden, true);
-  stick.dispatch('pointerdown', { clientY: 20 });
-  buttons.up.dispatch('pointerdown', { pointerId: 2 });
-  controls.setMode('helicopter');
-  assert.equal(Object.values(input).some(Boolean), false);
-  assert.equal(stick.hasPointerCapture(1), false);
-  assert.equal(buttons.up.hasPointerCapture(2), false);
-  assert.equal(labels.up.textContent, 'Ascend');
-  assert.equal(buttons.up.hidden, false);
-  assert.equal(buttons.down.hidden, false);
-  controls.setMode('car');
-  assert.equal(buttons.up.hidden, true);
-  assert.equal(buttons.down.hidden, true);
-  buttons.up.dispatch('pointerdown', { pointerId: 3 });
-  assert.equal(input.up, 0, 'hidden actions cannot receive input');
-  controls.setMode('cyclist');
-  assert.equal(buttons.up.hidden, true);
-  assert.equal(buttons.down.hidden, true);
-});
-
 test('disabling controls clears held input and blocks new input until enabled', () => {
   const { controls, root, stick, buttons, input } = harness();
   stick.dispatch('pointerdown', { clientY: 20 });

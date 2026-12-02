@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { Script } = require('node:vm');
 const { gunzipSync, gzipSync } = require('node:zlib');
+const { loadModule } = require('./helpers/module.cjs');
 
 const compressed = readFileSync(join(__dirname, '../js/building-geodata.bin.gz'));
 const source = readFileSync(join(__dirname, '../js/building-geodata.js'), 'utf8')
@@ -31,10 +32,10 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 37353);
+  assert.equal(REAL_BUILDINGS.length, 1732);
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
-    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 472);
+    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 100);
     assert.ok(building.year === 0 || (building.year >= 1600 && building.year <= 2100 && building.year % 10 === 0));
     const points = [];
     assert.ok(building.polygons.length > 0);
@@ -59,20 +60,23 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
     assert.equal(building.cx, (building.minX + building.maxX) / 2);
     assert.equal(building.cz, (building.minZ + building.maxZ) / 2);
   }
-  assert.equal(holes, 661);
+  assert.equal(holes, 6);
 });
 
-test('survey buildings align with the existing city coordinate frame', async () => {
+test('survey buildings lie inside the world and leave the spawn point open', async () => {
   const REAL_BUILDINGS = await buildings;
-  for (const [name, x, z, height, year] of [
-    ['Empire State Building', -90.5, 685.5, 378, 1930],
-    ['Chrysler Building', 510, -45.75, 289, 1930],
-    ['One World Trade Center', -203.25, 5253.25, 429, 2010]
-  ]) {
-    const building = REAL_BUILDINGS.find(b => b.cx === x && b.cz === z);
-    assert.ok(building, `${name} remains in the measured position.`);
-    assert.equal(building.height, height);
-    assert.equal(building.year, year);
+  const { WORLD_BOUNDS, SPAWN } = loadModule(readFileSync(join(__dirname, '../js/world-config.js'), 'utf8'));
+  const { polygonContains } = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+  for (const building of REAL_BUILDINGS) {
+    assert.ok(building.minX >= WORLD_BOUNDS.minX && building.maxX <= WORLD_BOUNDS.maxX);
+    assert.ok(building.minZ >= WORLD_BOUNDS.minZ && building.maxZ <= WORLD_BOUNDS.maxZ);
+  }
+  for (const building of REAL_BUILDINGS) {
+    for (const polygon of building.polygons) {
+      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        assert.equal(polygonContains(polygon, SPAWN.x + dx, SPAWN.z + dz), false, 'the spawn is never inside a building');
+      }
+    }
   }
 });
 

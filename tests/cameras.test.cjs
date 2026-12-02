@@ -41,7 +41,7 @@ function eventTarget() {
 }
 
 function cameraHarness(entity = {
-  position: new Vector3(0, 0, 100), heading: 0, speed: 0, type: 'car',
+  position: new Vector3(0, 0, 100), heading: 0, speed: 0, type: 'person',
   chaseDistance: 6.9, chaseHeight: 2.12, cameraTargetOffset: new Vector3(0, 1, 0)
 }) {
   const window = eventTarget();
@@ -59,9 +59,9 @@ function cameraHarness(entity = {
   window.innerHeight = 900;
   const { CameraSystem } = loadModule(source, {
     globals: { window, document },
-    imports: { 'three/webgpu': { Vector3, PerspectiveCamera }, './landmarks.js': {} }
+    imports: { 'three/webgpu': { Vector3, PerspectiveCamera } }
   });
-  const camera = new CameraSystem(canvas, { getActiveEntity: () => entity });
+  const camera = new CameraSystem(canvas, { getPlayer: () => entity });
   return {
     camera, canvas, controls, window, document, captured, entity,
     pointer(target, type, id, x, y = 0, pointerType = 'touch', button = 0) {
@@ -181,12 +181,12 @@ test('mouse orbit and wheel zoom retain their behavior and bounds', () => {
   close(h.camera.zoomMultiplier, 2.4);
 });
 
-for (const preset of ['chase', 'observatory', 'drone']) {
-  test(`teleport after driving, orbiting and ${preset} snaps to a fresh chase view`, () => {
+for (const preset of ['chase', 'action', 'pov']) {
+  test(`teleport after walking, orbiting and ${preset} snaps to a fresh chase view`, () => {
     const h = cameraHarness();
-    h.entity.speed = 45;
+    h.entity.speed = 8;
     for (let i = 0; i < 180; i++) h.camera.update(1 / 60, i / 60);
-    assert.ok(h.camera.smoothedSpeed > 44);
+    assert.ok(h.camera.smoothedSpeed > 7);
     h.pointer(h.canvas, 'pointerdown', 1, 0);
     h.pointer(h.canvas, 'pointermove', 1, 200, 80);
     h.pointer(h.canvas, 'pointerup', 1, 200, 80);
@@ -242,7 +242,7 @@ test('teleport releases every camera pointer and ignores old gestures before acc
 });
 
 test('the chase camera keeps the entity centred as it orbits around it', () => {
-  for (const type of ['person', 'car', 'cyclist', 'helicopter']) {
+  for (const type of ['person']) {
     for (const heading of [0, 1.1, -2.4]) {
       for (const yaw of [0, 0.7, Math.PI / 2, 2.6, Math.PI, -1.9]) {
         const h = cameraHarness({
@@ -278,9 +278,5 @@ test('the follow cameras keep their distance at speed and widen their field of v
     }
     close(behind(), restDistance);
     assert.ok(Math.abs(h.camera.camera.fov - ((preset === 'chase' ? 56 : 60) + 30 * 0.35)) < 0.05, `${preset} fov ${h.camera.camera.fov}`);
-    // a scenic camera keeps its own field of view whatever the speed
-    h.camera.setCameraPreset('drone');
-    h.camera.update(1 / 60, 8);
-    assert.equal(h.camera.camera.fov, 50);
   }
 });

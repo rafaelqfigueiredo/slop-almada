@@ -13,7 +13,7 @@ const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size]
 const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, storefronts: true, polygons: [{ outer, holes }] });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
-  const result = { cornices: [], waterTowers: [], hvacUnits: [], awnings: [], scaffoldSheds: [] };
+  const result = { cornices: [], hvacUnits: [], awnings: [] };
   addBuildingDetails(b, result, { masonry: true, rand, neighbours, groundFloor: 3.8 });
   return result;
 }
@@ -29,8 +29,7 @@ test('roof accessories remain supported on rotated, concave and courtyard footpr
     let checked = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const d = details(b, seed * 104729);
-      const roofs = [...d.hvacUnits, ...d.waterTowers.map(item => ({ ...item, w: 4, d: 4 }))];
-      for (const item of roofs) {
+      for (const item of d.hvacUnits) {
         for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) {
           const u = (i / 16 - 0.5) * item.w, v = (j / 16 - 0.5) * item.d;
           const x = item.x + u * Math.cos(item.ry) + v * Math.sin(item.ry);
@@ -44,13 +43,6 @@ test('roof accessories remain supported on rotated, concave and courtyard footpr
   }
 });
 
-test('a small courtyard enclosed by all four accessory corners still blocks placement', () => {
-  const b = building(square(0, 0, 40), [square(19.9, 19.9, 0.2)]);
-  let calls = 0;
-  const d = details(b, 0, [b], () => calls++ === 0 ? 0 : 0.5);
-  assert.equal(d.waterTowers.length, 0);
-});
-
 test('party walls block cornices and storefronts while exposed walls keep their details', () => {
   const b = building(square(0, 0, 40)), neighbour = building(square(40, 0, 40));
   neighbour.height = 40;
@@ -58,10 +50,10 @@ test('party walls block cornices and storefronts while exposed walls keep their 
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729, [b, neighbour]);
     assert.equal(d.cornices.length, 3, 'only the shared wall loses its cornice');
-    for (const item of [...d.cornices, ...d.awnings, ...d.scaffoldSheds]) {
+    for (const item of [...d.cornices, ...d.awnings]) {
       assert.equal(overlaps(neighbour.polygons[0], item), false);
     }
-    storefronts += d.awnings.length + d.scaffoldSheds.length;
+    storefronts += d.awnings.length;
   }
   assert.ok(storefronts > 10, 'exposed storefronts must not all be discarded');
 });
@@ -102,7 +94,7 @@ test('roof accessories avoid a taller overlapping building section', () => {
   let checked = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729, [b, taller]);
-    for (const item of [...d.hvacUnits, ...d.waterTowers.map(item => ({ ...item, w: 4, d: 4 }))]) {
+    for (const item of d.hvacUnits) {
       assert.equal(overlaps(taller.polygons[0], item), false);
       checked++;
     }
@@ -110,17 +102,14 @@ test('roof accessories avoid a taller overlapping building section', () => {
   assert.ok(checked > 5);
 });
 
-test('non-retail buildings lose shop awnings but retain rooftop details and construction sheds', () => {
+test('non-retail buildings lose shop awnings but retain rooftop details', () => {
   const b = building(square(0, 0, 40));
-  let sheds = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const retail = details(b, seed * 104729);
     const residential = details({ ...b, storefronts: false }, seed * 104729);
     assert.equal(residential.awnings.length, 0);
-    for (const key of ['cornices', 'waterTowers', 'hvacUnits']) assert.deepEqual(residential[key], retail[key]);
-    sheds += residential.scaffoldSheds.length;
+    for (const key of ['cornices', 'hvacUnits']) assert.deepEqual(residential[key], retail[key]);
   }
-  assert.ok(sheds > 0);
 });
 
 test('seeded decoration is deterministic, bounded and leaves surveyed geometry untouched', () => {
@@ -130,9 +119,8 @@ test('seeded decoration is deterministic, bounded and leaves surveyed geometry u
   assert.equal(JSON.stringify(b), original);
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729);
-    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 1);
-    assert.ok(d.awnings.length + d.scaffoldSheds.length <= 4);
-    assert.ok(d.scaffoldSheds.length <= 1);
+    assert.ok(d.hvacUnits.length <= 1);
+    assert.ok(d.awnings.length <= 4);
     for (const item of Object.values(d).flat()) assert.ok(Number.isFinite(item.x + item.y + item.z + item.ry));
   }
 });

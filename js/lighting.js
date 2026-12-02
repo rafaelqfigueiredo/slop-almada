@@ -27,11 +27,9 @@ import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
 
-// The sun and moon sit where they really are over New York (40.7° N) on one day in late May / mid-July, when the
-// low evening sun lines up with the cross streets ("Manhattanhenge"). Positions are an elevation above the horizon
-// and a compass bearing in degrees from true north; the street grid, and with it the world's -z axis, points 29°
-// east of true north.
-const GRID_BEARING = 29.02;
+// The sun and moon sit where they would be over Almada (38.7° N) in the summer. Positions are an elevation above the
+// horizon and a compass bearing in degrees from true north; the world's -z axis points true north.
+const GRID_BEARING = 0;
 function skyDirection(elevation, bearing) {
   const el = elevation * Math.PI / 180;
   const az = (bearing - GRID_BEARING) * Math.PI / 180;
@@ -53,7 +51,7 @@ const SHADOW_MIN_SUN_Y = Math.sin(5 * Math.PI / 180);
 const TIME_PRESETS = {
   golden: {
     id: 'golden',
-    sunDir: skyDirection(6, 299), // 19:50, straight down the cross streets
+    sunDir: skyDirection(6, 299), // 19:50
     lightColor: 0xffbb78, // the sun through 9 air masses
     lightIntensity: 5.0,
     hemiSky: 0x9abbe6,
@@ -222,7 +220,7 @@ class LightingSystem {
     this.scene.background = null;
 
     // Physical Preetham SkyMesh + Beer-Powder Clouds (from three/addons/objects/SkyMesh.js). Its unit box must contain
-    // the camera wherever it flies over the 1:1 harbour (Manhattan alone is 13.6 km long; it renders at the far plane
+    // the camera wherever it flies over the estuary (it renders at the far plane
     // whatever its size)
     this.sky = new SkyMesh();
     this.sky.scale.setScalar(200000);
@@ -243,7 +241,7 @@ class LightingSystem {
     this.uHazeSunDir = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
     this.uHazeSunColor = uniform(new THREE.Color(0x000000)).setGroup(renderGroup);
     // The sky light SkyMesh leaves out, added under it: its single scattering misses the light scattered more than once,
-    // the blue that fills the sky away from a low sun and the twilight sky, and Manhattan's night sky is light-polluted
+    // the blue that fills the sky away from a low sun and the twilight sky, and the night sky is light-polluted
     // (a dull warm glow along the horizon, darker overhead)
     this.uGlowZenith = uniform(new THREE.Color(0x000000));
     this.uGlowHorizon = uniform(new THREE.Color(0x000000));
@@ -278,7 +276,7 @@ class LightingSystem {
     this.sunLight.shadow.normalBias = 0.05;
     // SunLightShadow raises its caster ceiling by camera.far (220 m), which slices tall skyscrapers (up to One WTC
     // at 541 m) when their shadows reach several blocks downstream. Shift each cascade camera upstream along its
-    // local +Z (sun) axis so every Manhattan tower stays in front of the cascade near plane, for suns down to 5°
+    // local +Z (sun) axis so every tower stays in front of the cascade near plane, for suns down to 5°
     // (a 550 m tower's shadow then reaches 6.3 km).
     const origUpdateMatrices = this.sunLight.shadow.updateMatrices;
     this.sunLight.shadow.updateMatrices = function (light, viewCamera) {

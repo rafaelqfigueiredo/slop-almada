@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // tools/build-osm.mjs — generates js/building-geodata.js and js/tree-geodata.js (and their .bin.gz assets) for any
-// city from OpenStreetMap, in the same formats as tools/build-buildings.py and tools/build-trees.py, so the runtime
-// loads them unchanged. No dependencies beyond Node 18+.
+// city from OpenStreetMap. The runtime loads them as they are. No dependencies beyond Node 18+.
 //
 // usage:
 //   node tools/build-osm.mjs --bbox <south,west,north,east> [options]
@@ -9,8 +8,7 @@
 // options:
 //   --origin <lat,lon>     world origin (default: the centre of the bbox)
 //   --bearing <degrees>    compass bearing of the world's -z ("north") axis, so a street grid lines up with the
-//                          axes (default 0: -z is true north; Manhattan's grid is 29.02)
-//   --nyc-frame            use this repository's Manhattan frame (tools/geo-base.mjs) instead of --origin/--bearing
+//                          axes (default 0: -z is true north)
 //   --default-year <year>  construction year for buildings without one (facade styles follow it, see PORTING.md)
 //   --level-height <m>     storey height for buildings tagged with levels but no height (default 3.2)
 //   --input <file.json>    read a saved Overpass response instead of downloading
@@ -41,7 +39,7 @@ const DEFAULT_LEVELS = {
 const FALLBACK_LEVELS = 3;
 
 // =====================================================================================================================
-// Frame: local tangent plane, metres; x = east along the bearing, z = south (the same maths as tools/geo-base.mjs)
+// Frame: local tangent plane, metres; x = east along the bearing, z = south
 // =====================================================================================================================
 export function createFrame({ lat, lon, bearing = 0 }) {
   const A = 6378137.0, E2 = 6.69437999014e-3;
@@ -56,17 +54,6 @@ export function createFrame({ lat, lon, bearing = 0 }) {
       return [e * c - nn * n, -(e * n + nn * c)];
     }
   };
-}
-
-async function nycFrame() {
-  const log = console.log;
-  console.log = () => {}; // geo-base reports its refinement of the grid frame
-  try {
-    const { toWorld } = await import(pathToFileURL(path.join(ROOT, 'tools/geo-base.mjs')).href);
-    return { description: "this repository's Manhattan frame (tools/geo-base.mjs)", toWorld };
-  } finally {
-    console.log = log;
-  }
 }
 
 // =====================================================================================================================
@@ -362,7 +349,7 @@ function mortonOrder(items, pointOf) {
 }
 
 // =====================================================================================================================
-// Binary formats & modules (byte-compatible with tools/build-buildings.py and tools/build-trees.py)
+// Binary formats & modules
 // =====================================================================================================================
 class Bytes {
   constructor() { this.data = []; }
@@ -541,7 +528,6 @@ export function parseArgs(argv) {
     if (a === '--bbox') opts.bbox = pair(next(), '--bbox');
     else if (a === '--origin') opts.origin = pair(next(), '--origin');
     else if (a === '--bearing') opts.bearing = +next();
-    else if (a === '--nyc-frame') opts.nycFrame = true;
     else if (a === '--default-year') opts.defaultYear = +next();
     else if (a === '--level-height') opts.levelHeight = +next();
     else if (a === '--input') opts.input = next();
@@ -557,7 +543,6 @@ export function parseArgs(argv) {
   const [s, w, n, e] = opts.bbox;
   if (!(s < n && w < e && s >= -90 && n <= 90 && w >= -180 && e <= 180)) throw new Error('--bbox must be south,west,north,east in degrees');
   if (opts.origin && opts.origin.length !== 2) throw new Error('--origin expects lat,lon');
-  if (opts.nycFrame && (opts.origin || opts.bearing != null)) throw new Error('--nyc-frame replaces --origin and --bearing');
   if (opts.bearing != null && !Number.isFinite(opts.bearing)) throw new Error('--bearing expects degrees');
   if (opts.defaultYear && !(opts.defaultYear >= 1600 && opts.defaultYear <= 2100)) throw new Error('--default-year expects a year from 1600 to 2100');
   if (!(opts.levelHeight > 0)) throw new Error('--level-height expects metres');
@@ -579,8 +564,7 @@ async function main() {
     return;
   }
   const [s, w, n, e] = opts.bbox;
-  const frame = opts.nycFrame ? await nycFrame()
-    : createFrame({ lat: opts.origin ? opts.origin[0] : (s + n) / 2, lon: opts.origin ? opts.origin[1] : (w + e) / 2, bearing: opts.bearing ?? 0 });
+  const frame = createFrame({ lat: opts.origin ? opts.origin[0] : (s + n) / 2, lon: opts.origin ? opts.origin[1] : (w + e) / 2, bearing: opts.bearing ?? 0 });
   console.log(`[osm] frame: ${frame.description}`);
 
   let text;

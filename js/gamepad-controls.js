@@ -1,15 +1,10 @@
-import { isTypingInField } from './city-config.js';
+import { isTypingInField } from './world-config.js';
 
 const DEAD_ZONE = 0.15;
 const BUTTON_COUNT = 17;
 
 function axis(value) {
   return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
-}
-
-function steeringAxis(value) {
-  const v = axis(value);
-  return Math.sign(v) * Math.max(0, (Math.abs(v) - DEAD_ZONE) / (1 - DEAD_ZONE));
 }
 
 function stick(pad, offset) {
@@ -115,9 +110,7 @@ class GamepadControls {
     for (let i = 0; i < BUTTON_COUNT; i++) if (!pressed[i]) this.suppressedButtons[i] = false;
     const edge = (i) => pressed[i] && !this.previousButtons[i] && !this.suppressedButtons[i];
     const held = (i) => pressed[i] && !this.suppressedButtons[i];
-    // Capture edges before callbacks: changing mode or opening the map may synchronously call reset().
-    const toggleMap = edge(9), closeMap = edge(1);
-    const cycleMode = Number(Boolean(edge(5))) - Number(Boolean(edge(4)));
+    // Capture edges before callbacks: changing the camera may synchronously call reset().
     const cycleCamera = edge(3), recenter = edge(11);
     this.previousButtons = pressed;
 
@@ -130,40 +123,23 @@ class GamepadControls {
     }
 
     const revision = this.revision;
-    if (toggleMap) {
-      this.controller.clearGamepadInput();
-      this.callbacks.onToggleMap?.();
-      return;
-    }
     if (!this.enabled) {
       this.controller.clearGamepadInput();
-      for (let i = 0; i < BUTTON_COUNT; i++) if (i !== 1 && i !== 9) this.suppressedButtons[i] = pressed[i];
-      if (closeMap) this.callbacks.onCloseMap?.();
+      this.suppressedButtons = pressed.slice();
       return;
     }
-    if (cycleMode) this.callbacks.onCycleMode?.(cycleMode);
-    if (revision !== this.revision) return;
     if (cycleCamera) this.callbacks.onCycleCamera?.(1);
     if (revision !== this.revision) return;
     if (recenter) this.camera.resetOrbit();
 
-    const mode = this.controller.activeMode;
-    const driving = mode === 'car' || mode === 'cyclist';
-    const movement = driving ? { x: steeringAxis(pad.axes?.[0]), y: 0 } : stick(pad, 0);
+    const movement = stick(pad, 0);
     const look = stick(pad, 2);
-    let drive = -movement.y;
-    let vertical = 0;
-    if (driving) {
-      drive = buttonValue(pad, 7) - buttonValue(pad, 6);
-    } else if (mode === 'helicopter') {
-      vertical = buttonValue(pad, 7) - buttonValue(pad, 6);
-    }
+    const drive = -movement.y;
     this.controller.setGamepadInput('forward', Math.max(0, drive));
     this.controller.setGamepadInput('backward', Math.max(0, -drive));
     this.controller.setGamepadInput('left', Math.max(0, -movement.x));
     this.controller.setGamepadInput('right', Math.max(0, movement.x));
-    this.controller.setGamepadInput('up', mode === 'person' ? Number(Boolean(held(0))) : Math.max(0, vertical));
-    this.controller.setGamepadInput('down', Math.max(0, -vertical));
+    this.controller.setGamepadInput('up', Number(Boolean(held(0))));
     const zoom = Number(Boolean(held(13))) - Number(Boolean(held(12)));
     this.camera.applyGamepadInput(look.x, look.y, zoom, Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0);
   }

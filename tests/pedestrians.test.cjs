@@ -2,15 +2,10 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 const { loadModule } = require('./helpers/module.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 
 const pedestriansSource = readFileSync(join(__dirname, '../js/pedestrians.js'), 'utf8');
-const controllersSource = readFileSync(join(__dirname, '../js/controllers.js'), 'utf8');
-const pedestrianSystemSource = ['traffic.js', 'pedestrian-system.js']
-  .map((file) => readFileSync(join(__dirname, '../js', file), 'utf8')).join('\n');
-const polygonCollision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 
 // THREE stand-ins for PersonCrowd and PersonRig without a GPU. The shaders are only built here, never run: any node
 // takes any method, swizzle or call and gives a node back.
@@ -294,140 +289,6 @@ test('buildPersonGeometry assigns constant partId across every triangle so flat/
       assert.equal(p1, p2);
     }
   }
-});
-
-test('renderPed skips hidden rig updates beyond 50m while preserving <=50m footstep audio gait', () => {
-  const match = pedestrianSystemSource.match(/  function renderPed\([^]*?\n  \}/);
-  assert.ok(match, 'renderPed is present');
-
-  const runRenderPed = ({ inView, x, z }) => {
-    let calls = 0;
-    let drawn = 0;
-    const ped = {
-      x, z, ux: 0, uz: 1, dir: 1,
-      rig: { placed: true, update() { calls++; } }
-    };
-    const renderPed = vm.runInNewContext(`(${match[0].trim()})`, {
-      hasView: true,
-      visible: () => inView,
-      pedGround: () => 0,
-      focusX: 0,
-      focusZ: 0,
-      Math,
-      pedCrowd: { add() { drawn++; } }
-    });
-    renderPed(ped, 1 / 60);
-    return { calls, drawn, placed: ped.rig.placed };
-  };
-
-  // Hidden within 50 m (covers 45 m footstep audio radius): gait still updates
-  const nearHidden = runRenderPed({ inView: false, x: 30, z: 30 });
-  assert.equal(nearHidden.calls, 1);
-  assert.equal(nearHidden.drawn, 0);
-  assert.equal(nearHidden.placed, true);
-
-  // Hidden beyond 50 m: rig.update is skipped and rig is marked unplaced for clean re-entry
-  const farHidden = runRenderPed({ inView: false, x: 45, z: 45 });
-  assert.equal(farHidden.calls, 0);
-  assert.equal(farHidden.drawn, 0);
-  assert.equal(farHidden.placed, false);
-
-  // Visible beyond 50 m: poses and draws normally
-  const farVisible = runRenderPed({ inView: true, x: 80, z: 80 });
-  assert.equal(farVisible.calls, 1);
-  assert.equal(farVisible.drawn, 1);
-});
-
-test('poseCharacters skips stationary inactive cyclist IK/uploads and culls parked characters beyond 320m', () => {
-  const noopTarget = { addEventListener() {} };
-  const { ThirdPersonControllerManager } = loadModule(controllersSource, {
-    globals: { window: noopTarget, document: { ...noopTarget, hidden: false } },
-    imports: {
-      'three/webgpu': {},
-      './city-config.js': { streetZ: () => 0, isTypingInField: () => false },
-      './tsl-materials.js': {},
-      './cars.js': {},
-      './helicopter.js': {},
-      './pedestrians.js': {},
-      './vehicle-lights.js': {},
-      './landmarks.js': {},
-      './building-collision.js': polygonCollision
-    }
-  });
-
-  const makeMockCrowd = () => ({
-    updates: 0,
-    adds: 0,
-    ends: 0,
-    begin() {},
-    add() { this.adds++; },
-    end() { this.updates++; this.ends++; }
-  });
-
-  const controller = Object.create(ThirdPersonControllerManager.prototype);
-  controller.activeMode = 'car';
-  controller.getGroundHeight = () => 0.22;
-
-  let personUpdates = 0;
-  let bikeRides = 0;
-  const person = {
-    type: 'person',
-    position: { x: -11.6, y: 0.22, z: 0 },
-    heading: 0,
-    mesh: { visible: true },
-    rig: { placed: true, update() { personUpdates++; this.placed = true; } },
-    crowd: makeMockCrowd()
-  };
-  const cyclist = {
-    type: 'cyclist',
-    position: { x: 8.15, y: 0, z: 0 },
-    heading: 0,
-    leanAngle: 0,
-    pedalPhase: 0,
-    mesh: { visible: true },
-    leanPivot: {},
-    bikeFrame: {},
-    helmet: {
-      visible: true,
-      quaternion: { copy() {} },
-      position: { set() { return this; }, applyQuaternion() { return this; }, add() { return this; } }
-    },
-    riderRig: { headQuaternion: {}, headPosition: {}, ride() { bikeRides++; } },
-    riderCrowd: makeMockCrowd()
-  };
-  const car = { type: 'car', position: { x: 3.6, y: 0, z: 0 }, carState: { value: { x: 0, w: 0 } } };
-  controller.entities = { person, cyclist, car };
-
-  // Within 320m: person updates every frame, stationary inactive cyclist poses once then skips IK & uploads
-  for (let i = 0; i < 5; i++) controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 0 });
-  assert.equal(personUpdates, 5);
-  assert.equal(bikeRides, 1, 'stationary parked cyclist solves ride IK only once');
-  assert.equal(cyclist.riderCrowd.adds, 1);
-
-  // Move focus > 320m away (e.g. One WTC at z = 4000): warm-up finishes, then both stop updating & hide crowds
-  for (let i = 0; i < 6; i++) controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
-  assert.equal(person.mesh.visible, false);
-  assert.equal(person.rig.placed, false);
-  assert.equal(cyclist.helmet.visible, false);
-  assert.equal(cyclist.mesh.visible, true, 'cyclist root stays visible so its child SpotLight stays in scene lights');
-
-  const endsBeforeIdle = person.crowd.ends + cyclist.riderCrowd.ends;
-  for (let i = 0; i < 10; i++) controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
-  assert.equal(person.crowd.ends + cyclist.riderCrowd.ends, endsBeforeIdle, 'zero crowd calls while parked >320m away');
-  assert.equal(personUpdates, 5);
-  assert.equal(bikeRides, 1);
-
-  // Switching mode to cyclist immediately restores visibility & poses even when camera has not caught up yet
-  controller.setMode('cyclist');
-  controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 4000 });
-  assert.equal(cyclist.helmet.visible, true);
-  assert.equal(bikeRides, 2);
-
-  // Returning within 320m restores the sidewalk pedestrian immediately
-  controller.setMode('car');
-  controller.poseCharacters(1 / 60, { x: 0, y: 2, z: 10 });
-  assert.equal(person.mesh.visible, true);
-  assert.equal(personUpdates, 6);
 });
 
 function boneWorldPos(rig, bone, localPos = rig.bind[bone]) {
@@ -829,60 +690,3 @@ test('PersonRig bind-pose ragdoll points rebuild the bind pose exactly', () => {
   }
 });
 
-test('a vehicle driving into a walker knocks them down; they lie a while, get up and walk back to their way', () => {
-  const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
-    imports: {
-      './random.js': random,
-      './city-config.js': { blockAt: () => null },
-      './pedestrian-routes.js': { createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: () => true }) },
-      './pedestrians.js': pedestriansModule,
-      './ragdoll.js': ragdollModule
-    }
-  });
-  // a box of a car body coming down the sidewalk line the other way, braking hard once it hits
-  const v = [];
-  for (const x of [-0.9, 0.9]) for (const y of [0.3, 1.2]) for (const z of [-2.2, 2.2]) v.push(x, y, z);
-  const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
-  const idx = quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]);
-  const shape = ragdollModule.vehicleShape({
-    attributes: { position: { count: 8, getX: (i) => v[i * 3], getY: (i) => v[i * 3 + 1], getZ: (i) => v[i * 3 + 2] } },
-    index: { count: idx.length, getX: (i) => idx[i] }
-  });
-  const car = Object.assign(ragdollModule.createMover(), { shape, x: 0, z: 34, heading: Math.PI, vz: -10, mass: 1600 });
-  const movers = [car];
-  const system = createPedestrianSystem({ nodes: [] }, {
-    player: { active: false }, nearEdges: [], nearSignals: [], mayCross: () => true, walkOn: () => true,
-    visible: () => true, nearView: () => false, movers
-  });
-  const p = system.peds[0];
-  Object.assign(p, { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, side: 0, line: 0, edge: {} }, {
-    placed: true, t: 20, dir: 1, x: 0, z: 20, v: p.speed, pause: 0,
-    goalX: 0, goalZ: 1e4, goalTime: Infinity, restTime: Infinity, socialTime: Infinity, avoidCheck: 0
-  });
-  p.route = p;
-  const hits = [];
-  system.setHitListener((who, by) => hits.push([who, by]));
-  const seen = new Set();
-  let clock = 0, hitAt = -1, highest = 0, carStopped = 0;
-  for (let k = 0; k < 20 / 0.02 && (hitAt < 0 || p.fall || clock < hitAt + 1); k++) {
-    clock += 0.02;
-    if (hitAt >= 0) car.vz = Math.min(0, car.vz + 8 * 0.02);
-    car.z += car.vz * 0.02;
-    if (car.vz === 0 && !carStopped) carStopped = clock;
-    // drive away again once it has stopped, so they can get up
-    if (carStopped && clock > carStopped + 1) car.x = 50;
-    car.jx = car.jy = car.jz = 0;
-    system.update(0.02, clock, 0, 20, false, true, 'person');
-    if (p.fall) {
-      seen.add(p.fall.mode);
-      if (hitAt < 0) hitAt = clock;
-      assert.ok(system.fallen.includes(p) || clock - 0.02 < hitAt, 'traffic is told who is down');
-      if (p.fall.mode === 'tumble') highest = Math.max(highest, p.ragdoll.pelvisY);
-    }
-  }
-  assert.ok(hitAt > 0 && hits.length >= 1 && hits[0][0] === p && hits[0][1] === car, 'knocked down by the car (reported once)');
-  assert.deepEqual([...seen], ['tumble', 'rise', 'return'], 'fell, got up and walked back');
-  assert.equal(p.fall, null, 'back on its way');
-  assert.ok(Math.abs(p.x) < 0.3 && p.t > 0 && p.t < 60, `on its sidewalk line again (x ${p.x.toFixed(2)}, t ${p.t.toFixed(1)})`);
-  assert.ok(highest < 2.5, `no launch (pelvis at most ${highest.toFixed(2)} m)`);
-});

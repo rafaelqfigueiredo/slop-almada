@@ -103,10 +103,6 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       }
       return null;
     }
-    if (masonry && b.height >= 14 && rand() < 0.25) {
-      const spot = roofSpot(4, 4);
-      if (spot) detail.waterTowers.push(spot);
-    }
     if (rand() < 0.35) {
       const w = 2.4 + rand() * 2.6, d = 2.4 + rand() * 2.6, spot = roofSpot(w, d);
       if (spot) detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
@@ -120,25 +116,19 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       if (rand() > 0.3) continue;
       const u = (i + 0.5) * unit - e.length / 2, d = Math.min(8.5, unit - 0.5);
       const x = e.x - e.nz * u, z = e.z + e.nx * u, cs = e.nx, sn = -e.nz;
-      // Keep storefronts out of courtyards and away from neighbouring walls or fire escapes.
+      // Keep storefronts out of courtyards and away from neighbouring walls.
       if (blocked(x + e.nx * 2.65, z + e.nz * 2.65, 5.2, d + 0.4, cs, sn)) continue;
       const ry = Math.atan2(sn, cs);
-      let item;
-      if (!detail.scaffoldSheds.length && rand() < 0.06) {
-        item = { x: x + e.nx * 2, y: 0.22, z: z + e.nz * 2, w: 3.8, d, ry };
-        detail.scaffoldSheds.push(item);
-      } else {
-        if (!b.storefronts) continue;
-        // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
-        const w = AWNING_PROJECTION;
-        item = {
-          x: x + e.nx * w / 2, y: groundFloor - 0.05, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
-          colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
-          // Half of them also hang a projecting blade sign at one end of the shop
-          blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0
-        };
-        detail.awnings.push(item);
-      }
+      if (!b.storefronts) continue;
+      // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
+      const w = AWNING_PROJECTION;
+      const item = {
+        x: x + e.nx * w / 2, y: groundFloor - 0.05, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
+        colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
+        // Half of them also hang a projecting blade sign at one end of the shop
+        blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0
+      };
+      detail.awnings.push(item);
       const outer = boxCorners(item.x, item.z, item.w, item.d, cs, sn);
       const xs = outer.map((p) => p.x), zs = outer.map((p) => p.z);
       const reserve = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs),
