@@ -19,8 +19,9 @@ const terrain = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'ut
 });
 
 test('ground height follows the grid triangles and clamps outside it', () => {
-  assert.equal(terrain.groundHeight(-4, -12), 5);
-  assert.equal(terrain.groundHeight(-4, 0), 5 + 1.5);
+  const scaled = (h) => 0.25 + (h - 0.25) * 0.7;
+  assert.ok(Math.abs(terrain.groundHeight(-4, -12) - scaled(5)) < 1e-5);
+  assert.ok(Math.abs(terrain.groundHeight(-4, 0) - scaled(5 + 1.5)) < 1e-5);
   assert.equal(terrain.groundHeight(-1000, -4), terrain.groundHeight(-12, -4));
 });
 
