@@ -160,7 +160,7 @@ class PlayerController {
       p.position.z = destination.z;
       p.heading = heading;
     }
-    p.position.y = GROUND_HEIGHT;
+    p.position.y = this.getGroundHeight(p.position.x, p.position.z);
     p.speed = 0;
     p.verticalVel = 0;
     p.jumping = false;
@@ -205,7 +205,7 @@ class PlayerController {
     return null;
   }
 
-  getGroundHeight() {
+  getGroundHeight(x, z) {
     return GROUND_HEIGHT;
   }
 

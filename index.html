@@ -49,13 +49,16 @@
   <link rel="modulepreload" href="./js/audio-sources.js" />
   <link rel="modulepreload" href="./js/audio-acoustics.js" />
   <link rel="modulepreload" href="./js/audio-system.js" />
+  <link rel="modulepreload" href="./js/map-geodata.js" />
+  <link rel="modulepreload" href="./js/map-travel.js" />
+  <link rel="modulepreload" href="./js/map-view.js" />
   <link rel="modulepreload" href="./js/main.js" />
   <script type="module" src="./js/main.js"></script>
   <!-- Inter (UI) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=almada-1" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Cormorant+Garamond:ital,wght@1,500;1,600&amp;display=swap" />
+  <link rel="stylesheet" href="./css/style.css?v=almada-2" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -73,6 +76,12 @@
       <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m7 9.5 5 5 5-5"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 6.5 9 12l5.5 5.5"/></symbol>
       <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6.5 6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5ZM9 4v13.5M15 6.5V20"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3.4M12 17.8v3.4M2.8 12h3.4M17.8 12h3.4"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s6.5-6 6.5-11.2a6.5 6.5 0 0 0-13 0C5.5 15 12 21 12 21Z"/><circle cx="12" cy="9.8" r="2.3"/></symbol>
       <symbol id="i-camera" viewBox="0 0 24 24"><rect x="2.8" y="6.5" width="12.4" height="11" rx="2.4"/><path d="m15.2 10.4 6-3.4v10l-6-3.4"/></symbol>
     </defs>
   </svg>
@@ -120,6 +129,9 @@
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
+      <button id="btn-map" class="tool-btn" type="button" title="Open the map [M]" aria-label="Open the map">
+        <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="seg-label">Map</span><kbd>M</kbd>
+      </button>
       <button id="btn-sound" class="tool-btn icon-only" type="button" title="Mute sound [N]" aria-label="Mute sound" aria-pressed="true">
         <svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>
       </button>
@@ -167,6 +179,32 @@
       </button>
     </div>
   </section>
+
+  <!-- Full-screen map -->
+  <div id="map-overlay" class="map-overlay" role="dialog" aria-modal="true" aria-label="Map of Almada" hidden>
+    <canvas id="map-canvas"></canvas>
+    <header class="map-title">
+      <h2 class="map-city">Almada</h2>
+      <p class="map-sub">Almada Velha &middot; Cacilhas</p>
+    </header>
+    <div class="map-tools">
+      <button id="map-zoom-in" class="map-tool" type="button" title="Zoom in [+]" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button id="map-zoom-out" class="map-tool" type="button" title="Zoom out [-]" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button id="map-locate" class="map-tool" type="button" title="Find me [L]" aria-label="Centre on my position"><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg></button>
+      <button id="map-close" class="map-tool map-close" type="button" title="Close the map [M or Esc]" aria-label="Close the map"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg><kbd>Esc</kbd></button>
+    </div>
+    <div class="map-scale" aria-hidden="true"><span id="map-scale-bar" class="map-scale-bar"></span><span id="map-scale-label" class="map-scale-label"></span></div>
+    <footer class="map-footer">
+      <div class="map-waypoint">
+        <svg class="icon map-waypoint-icon" aria-hidden="true"><use href="#i-pin"/></svg>
+        <span id="map-waypoint-text">Click the map to set a waypoint</span>
+        <button id="map-travel" class="map-travel" type="button" disabled>Travel here<kbd>T</kbd></button>
+      </div>
+      <p class="map-keys"><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>Click</kbd> waypoint</span><span><kbd>Double-click</kbd> travel</span><span><kbd>M</kbd> close</span></p>
+    </footer>
+  </div>
+  <div id="travel-fade" class="travel-fade" aria-hidden="true"></div>
+  <div id="travel-toast" class="travel-toast" role="status" aria-live="polite"></div>
 
   <!-- All Cameras -->
   <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Camera angles">

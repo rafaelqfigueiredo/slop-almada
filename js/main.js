@@ -6,7 +6,13 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
-import { isTypingInField } from './world-config.js';
+import { isTypingInField, WORLD_BOUNDS } from './world-config.js';
+import { STREETS } from './street-geodata.js';
+import { REAL_BUILDINGS } from './building-geodata.js';
+import { REAL_TREES } from './tree-geodata.js';
+import { MAP_WATER, MAP_ISLANDS, MAP_GREEN, MAP_PLACES } from './map-geodata.js';
+import { MapView } from './map-view.js';
+import { resolveTravelTarget } from './map-travel.js';
 import { buildGround } from './ground.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildStreetTrees } from './street-trees.js';
@@ -249,7 +255,7 @@ async function initApp() {
   const elControlsHint = document.getElementById('hud-controls-hint');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, { onCycleCamera: cycleCamera });
 
-  const controlHints = [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']];
+  const controlHints = [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit'], [['M'], 'Map'], [['T'], 'Travel']];
 
   function renderControlHints() {
     if (!elControlsHint) return;
@@ -373,6 +379,83 @@ async function initApp() {
     });
   }
 
+  const mapButton = document.getElementById('btn-map');
+  const travelFade = document.getElementById('travel-fade');
+  const travelToast = document.getElementById('travel-toast');
+  const loadingDone = () => loadingOverlay?.classList.contains('hidden');
+  const mapView = new MapView({
+    bounds: WORLD_BOUNDS,
+    streets: STREETS,
+    buildings: REAL_BUILDINGS,
+    trees: REAL_TREES,
+    water: MAP_WATER,
+    islands: MAP_ISLANDS,
+    green: MAP_GREEN,
+    places: MAP_PLACES,
+    player: () => controllerManager.player,
+    heightAt: (x, z) => controllerManager.getGroundHeight(x, z),
+    onTravel: (waypoint) => travelTo(waypoint)
+  });
+
+  let toastTimer = 0;
+  function showToast(message) {
+    travelToast.textContent = message;
+    travelToast.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => travelToast.classList.remove('is-visible'), 3600);
+  }
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const nextFrames = (n) => new Promise((resolve) => {
+    const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve());
+    step();
+  });
+
+  let travelling = false;
+  async function travelTo(waypoint) {
+    if (travelling) return;
+    const player = controllerManager.player;
+    const target = resolveTravelTarget(waypoint, {
+      bounds: WORLD_BOUNDS,
+      streets: STREETS,
+      water: MAP_WATER,
+      isClear: (x, z) => controllerManager.isClear(x, z),
+      currentHeading: player.heading
+    });
+    if (!target) {
+      showToast('No safe place to land near that spot');
+      return;
+    }
+    travelling = true;
+    travelFade.classList.remove('is-slow');
+    travelFade.classList.add('is-dark');
+    await wait(300);
+    mapView.close();
+    controllerManager.resetInput();
+    controllerManager.teleportTo(target.x, target.z, target.heading);
+    cameraSystem.setCameraPreset(cameraSystem.activePresetId, true);
+    mapView.setWaypoint(null);
+    await nextFrames(3);
+    travelFade.classList.add('is-slow');
+    travelFade.classList.remove('is-dark');
+    if (target.snapped) {
+      const what = target.snapped.reason === 'water' ? 'That spot is in the water' : 'That spot is inside a building';
+      showToast(`${what} - moved to the nearest ${target.snapped.to}`);
+    }
+    await wait(650);
+    travelling = false;
+  }
+
+  function openMap() {
+    if (!loadingDone() || travelling) return;
+    controllerManager.resetInput();
+    controllerManager.clearTouchInput();
+    closePopovers();
+    mapView.open();
+  }
+
+  mapButton?.addEventListener('click', () => (mapView.isOpen ? mapView.close() : openMap()));
+
   // Global keyboard shortcuts for cameras (V / 1-3), sound (N) and HUD (H)
   window.addEventListener('keydown', (e) => {
     if (isTypingInField(e)) return;
@@ -388,6 +471,14 @@ async function initApp() {
         break;
       case 'KeyV':
         cycleCamera(e.shiftKey ? -1 : 1);
+        break;
+      case 'KeyM':
+        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) openMap();
+        break;
+      case 'KeyT':
+        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || !loadingDone()) break;
+        if (mapView.waypoint) mapView.travel();
+        else showToast('Open the map [M] and click to set a waypoint first');
         break;
       case 'KeyH':
         if (hudToggleBtn) hudToggleBtn.click();
@@ -500,6 +591,7 @@ async function initApp() {
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    if (mapView.isOpen && warmedUp) return;
     elapsed += dt;
 
     gamepadControls.update(dt);
