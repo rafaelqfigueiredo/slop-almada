@@ -38,7 +38,7 @@ The generators need Node 18 or newer.
 The area is the bbox `38.668,-9.178,38.694,-9.140`, about 3 km by 3 km.
 
 ```sh
-node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0 --default-year 1930
+node tools/build-osm.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-osm-streets.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-terrain.mjs --bbox 38.6675,-9.1785,38.6945,-9.1395 --origin 38.6836,-9.1535 --bearing 0 --step 8
 node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836,-9.1535 --bearing 0
@@ -48,8 +48,7 @@ The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
 The second writes `js/street-geodata.*`.
 The third writes `js/terrain-geodata.*`, a height grid every 8 m, padded by about 50 m so no building hangs over its edge.
 The fourth writes `js/map-geodata.js`, the shoreline, green areas and place labels the map draws, over a wider box than the playable area.
-Facade styles follow construction year, and buildings without a year use `--default-year`.
-1930 gives the old town masonry facades.
+Facade colours, azulejo tiling and details are chosen per building from its position, not from its construction year.
 
 The OpenStreetMap downloads are split into tiles of about 1.5 km, and every raw response is cached in `~/.cache/slop-almada`, along with the elevation tiles, so reruns work offline.
 Set `SLOP_ALMADA_CACHE` to use another directory.

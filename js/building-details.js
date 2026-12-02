@@ -53,7 +53,7 @@ function containsBox(polygon, x, z, w, d, cs, sn) {
 }
 
 // `groundFloor`: the height of the building's shop fronts, the top of its storefronts
-function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor }) {
+function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
   const roofY = b.height + 0.22;
   const baseY = b.baseY ?? 0;
   const streetReserves = [];
@@ -69,13 +69,11 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
   }
 
-  if (masonry) {
-    for (const e of edges.slice(0, 16)) {
-      const x = e.x - e.nx * 0.1, z = e.z - e.nz * 0.1;
-      const cs = -e.nz, sn = -e.nx;
-      if (blocked(x, z, e.length - 0.1, 0.65, cs, sn, true)) continue;
-      detail.cornices.push({ x, y: roofY + baseY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
-    }
+  for (const e of edges.slice(0, 16)) {
+    const x = e.x - e.nx * 0.1, z = e.z - e.nz * 0.1;
+    const cs = -e.nz, sn = -e.nx;
+    if (blocked(x, z, e.length - 0.1, 0.65, cs, sn, true)) continue;
+    detail.cornices.push({ x, y: roofY + baseY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
   }
 
   const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
@@ -104,9 +102,10 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       }
       return null;
     }
-    if (rand() < 0.35) {
-      const w = 2.4 + rand() * 2.6, d = 2.4 + rand() * 2.6, spot = roofSpot(w, d);
-      if (spot) detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
+    for (let chimney = 0; chimney < 2; chimney++) {
+      if (rand() > (chimney ? 0.3 : 0.75)) continue;
+      const w = 0.55 + rand() * 0.25, d = 0.55 + rand() * 0.25, spot = roofSpot(w, d);
+      if (spot) detail.chimneys.push({ ...spot, w, d, h: 1.3 + rand() * 1.0 });
     }
   }
 

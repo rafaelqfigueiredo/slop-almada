@@ -22,6 +22,7 @@ const signedArea = points => points.reduce((sum, p, i) => {
 }, 0) / 2;
 let triangulations;
 const THREE = {
+  Color: class { constructor(hex) { this.r = (hex >> 16 & 255) / 255; this.g = (hex >> 8 & 255) / 255; this.b = (hex & 255) / 255; } },
   Vector2: class {
     constructor(x, y) { Object.assign(this, { x, y }); }
     equals(p) { return this.x === p.x && this.y === p.y; }
@@ -233,8 +234,8 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
     let state = seed * 7919;
     const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
     b.awnings = [];
-    details.addBuildingDetails(b, { cornices: [], hvacUnits: [], awnings: b.awnings },
-      { masonry: true, rand, neighbours: [b], groundFloor: 3.7 });
+    details.addBuildingDetails(b, { cornices: [], chimneys: [], awnings: b.awnings },
+      { rand, neighbours: [b], groundFloor: 3.7 });
     triangulations = [];
     const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
     const shop = group.children.find(mesh => mesh.material === shopMaterial).geometry.attributes;

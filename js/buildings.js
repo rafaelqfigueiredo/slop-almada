@@ -2,32 +2,15 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addBuildingDetails } from './building-details.js';
 import { createStorefrontDetails } from './storefront-details.js';
-import {
-  Fn,
-  vec2,
-  color,
-  uv,
-  normalWorldGeometry,
-  abs,
-  fract,
-  step,
-  smoothstep,
-  fwidth,
-  max,
-  min,
-  mix,
-  length
-} from 'three/tsl';
 import { WORLD_BOUNDS, SPAWN } from './world-config.js';
 import {
-  createPreWarBuildingMaterial,
-  createCurtainWallMaterial,
-  createStorefrontMaterial,
-  filteredPulse
+  createPortugueseFacadeMaterial,
+  createStorefrontMaterial
 } from './tsl-materials.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { lowestGroundUnder } from './terrain.js';
 import { createBuildingFootprints } from './building-footprints.js';
+import { paintBuilding } from './building-paint.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32 } from './random.js';
 
@@ -142,67 +125,17 @@ function buildCityBlocks(scene) {
   }, 6, 9);
   const allBlocks = [];
 
-  const facades = [
-    // 0: Whitewashed plaster
-    [createPreWarBuildingMaterial, {
-      stoneColor: 0xe4dccb,
-      trimColor: 0xb3a78f,
-      windowGlassColor: 0x1a2836,
-      windowWidth: 2.2,
-      floorHeight: 3.3,
-      litProbability: 0.54,
-      warmth: 0.80,
-      seed: 12.4,
-      plaster: 1.0
-    }],
-    // 1: Ochre and terracotta plaster
-    [createPreWarBuildingMaterial, {
-      stoneColor: 0xcf9f5c,
-      trimColor: 0xe6dbc2,
-      windowGlassColor: 0x16222e,
-      windowWidth: 2.1,
-      floorHeight: 3.2,
-      litProbability: 0.56,
-      warmth: 0.86,
-      seed: 27.8,
-      plaster: 1.0
-    }],
-    // 2: Blue-teal curtain-wall glass
-    [createCurtainWallMaterial, {
-      glassTint: 0x1a3a52,
-      frameTint: 0x3b4c5b,
-      windowWidth: 2.7,
-      floorHeight: 3.9,
-      litProbability: 0.60,
-      warmth: 0.52,
-      reflectivity: 0.92,
-      seed: 63.5
-    }],
-    // 3: Dark bronze curtain-wall glass
-    [createCurtainWallMaterial, {
-      glassTint: 0x242220,
-      frameTint: 0x3c3631,
-      windowWidth: 2.5,
-      floorHeight: 3.8,
-      litProbability: 0.64,
-      warmth: 0.72,
-      reflectivity: 0.88,
-      seed: 81.9
-    }],
-    // 4: Silver ice-blue curtain-wall glass
-    [createCurtainWallMaterial, {
-      glassTint: 0x264664,
-      frameTint: 0xb0bcc8,
-      windowWidth: 2.9,
-      floorHeight: 4.1,
-      litProbability: 0.58,
-      warmth: 0.48,
-      reflectivity: 0.95,
-      seed: 94.3
-    }]
-  ];
-  const materials = facades.map(([create, opts]) => create({ ...opts, footprintLocal: true }));
-  const storeys = facades.map(([, opts]) => opts.floorHeight);
+  const FLOOR_HEIGHT = 3.3;
+  const material = createPortugueseFacadeMaterial({
+    windowGlassColor: 0x1a2836,
+    windowWidth: 2.2,
+    floorHeight: FLOOR_HEIGHT,
+    litProbability: 0.54,
+    warmth: 0.80,
+    seed: 12.4,
+    plaster: 1.0,
+    footprintLocal: true
+  });
 
   const surveyedBuildings = REAL_BUILDINGS;
   const hitR = (a, x0, x1, z0, z1) => a.x0 < x1 && a.x1 > x0 && a.z0 < z1 && a.z1 > z0;
@@ -235,23 +168,27 @@ function buildCityBlocks(scene) {
     }
     return Array.from(found, (index) => buildingReserves[index]);
   }
-  const surveyedBuckets = materials.map(() => []);
+  const surveyedRecords = [];
+  const plasterOf = new Map();
   const detailsToPlace = [];
   for (const b of surveyedBuildings) {
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
-    const mat = b.year && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
-      : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
-        : tone < 0.6 ? 2 : 4;
+    const touching = new Set();
+    for (const reserve of nearbyReserves(b, 1)) {
+      if (plasterOf.has(reserve.polygons)) touching.add(plasterOf.get(reserve.polygons));
+    }
+    const paint = paintBuilding(b, [...touching]);
+    plasterOf.set(b.polygons, paint.plaster);
     // The survey has no building-use data; choose retail independently of facade style and roof details.
     const storefronts = b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
     const baseY = lowestGroundUnder(b.polygons);
-    const record = { ...b, tone, storefronts, baseY };
-    surveyedBuckets[mat].push(record);
+    const record = { ...b, tone, storefronts, baseY, paint };
+    surveyedRecords.push(record);
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
-      cornices: [], hvacUnits: [], awnings: [], footprints: []
+      cornices: [], chimneys: [], awnings: [], footprints: []
     };
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
@@ -262,17 +199,17 @@ function buildCityBlocks(scene) {
       colliders.push({ minX, maxX, minZ, maxZ, minY: baseY, maxY: baseY + top, polygon });
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
-    detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
+    detailsToPlace.push({ b: record, detail, rand });
     allBlocks.push(detail);
   }
-  for (const { b, detail, masonry, rand, groundFloor } of detailsToPlace) {
+  for (const { b, detail, rand } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
-    for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
+    for (const reserve of addBuildingDetails(b, detail, { rand, neighbours, groundFloor: FLOOR_HEIGHT })) addReserve(reserve);
     quadtree.insert(detail);
   }
   // Shop walls draw their ground floor with the storefront material, at each facade's own storey height
-  group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
-    getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
+  group.add(createBuildingFootprints([{ material, records: surveyedRecords, getNeighbours: b => nearbyReserves(b, 2),
+    groundFloor: FLOOR_HEIGHT }], createStorefrontMaterial()));
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const dummy = new THREE.Object3D();
@@ -280,8 +217,8 @@ function buildCityBlocks(scene) {
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS
   // ============================================================================
-  const MAX_CORNICES = 7000;
-  const MAX_HVAC = 1600;
+  const MAX_CORNICES = 9000;
+  const MAX_CHIMNEYS = 2600;
   const MAX_AWNINGS = 1800;
 
   // 1. Projecting horizontal stone cornices & parapet ledges
@@ -292,31 +229,12 @@ function buildCityBlocks(scene) {
   corniceInst.frustumCulled = false;
   group.add(corniceInst);
 
-  // 2. Rooftop mechanical penthouses & HVAC chillers with top exhaust fans & side louvers
-  const hvacMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.52, metalness: 0.45 });
-  hvacMat.colorNode = Fn(() => {
-    const u = uv();
-    const isTop = step(0.7, normalWorldGeometry.y);
-    const fan1 = length(u.sub(vec2(0.3, 0.5)));
-    const fan2 = length(u.sub(vec2(0.7, 0.5)));
-    const fanDist = min(fan1, fan2);
-    const inFanWell = smoothstep(0.19, 0.17, fanDist);
-    // Average subpixel slats and fan rings instead of letting them shimmer at a distance.
-    const fanCoord = fanDist.mul(16.0);
-    const fanRing = filteredPulse(fract(fanCoord), 0.4835, 0.5165, fwidth(fanCoord)).mul(inFanWell);
-    const topCol = mix(color(0x889098), color(0x1b2026), inFanWell.mul(0.82).sub(fanRing.mul(0.45)));
-
-    const inLouverBox = step(0.12, u.x).mul(step(u.x, 0.88)).mul(step(0.18, u.y)).mul(step(u.y, 0.82));
-    const slatCoord = u.y.mul(14.0);
-    const louverSlat = filteredPulse(fract(slatCoord), 0.45, 1.0, fwidth(slatCoord)).mul(inLouverBox);
-    const panelSeam = smoothstep(0.03, 0.0, abs(fract(u.x.mul(3.0)).sub(0.5)));
-    const sideCol = mix(color(0x7c848c), color(0x282e36), max(louverSlat.mul(0.72), panelSeam.mul(0.35)));
-    return mix(sideCol, topCol, isTop);
-  })();
-  const hvacInst = new THREE.InstancedMesh(unitBox, hvacMat, MAX_HVAC);
-  hvacInst.castShadow = hvacInst.receiveShadow = true;
-  hvacInst.frustumCulled = false;
-  group.add(hvacInst);
+  // 2. Whitewashed chimney stacks, each with a stone cap
+  const chimneyMat = new THREE.MeshStandardNodeMaterial({ color: 0xe9e3d4, roughness: 0.9, metalness: 0.0 });
+  const chimneyInst = new THREE.InstancedMesh(unitBox, chimneyMat, MAX_CHIMNEYS);
+  chimneyInst.castShadow = chimneyInst.receiveShadow = true;
+  chimneyInst.frustumCulled = false;
+  group.add(chimneyInst);
 
   // 3. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
   //    lights under the nearest awnings
@@ -356,7 +274,7 @@ function buildCityBlocks(scene) {
     });
 
     let corniceCount = 0;
-    let hvacCount = 0;
+    let chimneyCount = 0;
     let awningBlocks = 0;
     storefrontDetails.begin();
 
@@ -374,14 +292,18 @@ function buildCityBlocks(scene) {
         corniceInst.setMatrixAt(corniceCount++, dummy.matrix);
       }
 
-      // 2. Rooftop HVAC & mechanical bulkheads
-      for (let i = 0; i < blk.hvacUnits.length && hvacCount < MAX_HVAC; i++) {
-        const u = blk.hvacUnits[i];
-        dummy.rotation.set(0, u.ry || 0, 0);
-        dummy.position.set(u.x, u.y + u.h * 0.5, u.z);
-        dummy.scale.set(u.w, u.h, u.d);
+      // 2. Chimney stacks, with a cap wider than the stack
+      for (let i = 0; i < blk.chimneys.length && chimneyCount < MAX_CHIMNEYS && corniceCount < MAX_CORNICES; i++) {
+        const c = blk.chimneys[i];
+        dummy.rotation.set(0, c.ry || 0, 0);
+        dummy.position.set(c.x, c.y + c.h * 0.5, c.z);
+        dummy.scale.set(c.w, c.h, c.d);
         dummy.updateMatrix();
-        hvacInst.setMatrixAt(hvacCount++, dummy.matrix);
+        chimneyInst.setMatrixAt(chimneyCount++, dummy.matrix);
+        dummy.position.set(c.x, c.y + c.h + 0.07, c.z);
+        dummy.scale.set(c.w + 0.16, 0.14, c.d + 0.16);
+        dummy.updateMatrix();
+        corniceInst.setMatrixAt(corniceCount++, dummy.matrix);
       }
 
       // 3. Shop awnings & blade signs
@@ -395,8 +317,8 @@ function buildCityBlocks(scene) {
     corniceInst.count = corniceCount;
     flagRange(corniceInst.instanceMatrix, corniceCount);
 
-    hvacInst.count = hvacCount;
-    flagRange(hvacInst.instanceMatrix, hvacCount);
+    chimneyInst.count = chimneyCount;
+    flagRange(chimneyInst.instanceMatrix, chimneyCount);
 
     storefrontDetails.end();
 

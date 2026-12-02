@@ -13,8 +13,8 @@ const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size]
 const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, storefronts: true, polygons: [{ outer, holes }] });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
-  const result = { cornices: [], hvacUnits: [], awnings: [] };
-  addBuildingDetails(b, result, { masonry: true, rand, neighbours, groundFloor: 3.8 });
+  const result = { cornices: [], chimneys: [], awnings: [] };
+  addBuildingDetails(b, result, { rand, neighbours, groundFloor: 3.8 });
   return result;
 }
 const overlaps = (polygon, item) => collision.polygonBoxOverlaps(polygon, item.x, item.z,
@@ -29,7 +29,7 @@ test('roof accessories remain supported on rotated, concave and courtyard footpr
     let checked = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const d = details(b, seed * 104729);
-      for (const item of d.hvacUnits) {
+      for (const item of d.chimneys) {
         for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) {
           const u = (i / 16 - 0.5) * item.w, v = (j / 16 - 0.5) * item.d;
           const x = item.x + u * Math.cos(item.ry) + v * Math.sin(item.ry);
@@ -94,7 +94,7 @@ test('roof accessories avoid a taller overlapping building section', () => {
   let checked = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729, [b, taller]);
-    for (const item of d.hvacUnits) {
+    for (const item of d.chimneys) {
       assert.equal(overlaps(taller.polygons[0], item), false);
       checked++;
     }
@@ -108,7 +108,7 @@ test('non-retail buildings lose shop awnings but retain rooftop details', () => 
     const retail = details(b, seed * 104729);
     const residential = details({ ...b, storefronts: false }, seed * 104729);
     assert.equal(residential.awnings.length, 0);
-    for (const key of ['cornices', 'hvacUnits']) assert.deepEqual(residential[key], retail[key]);
+    for (const key of ['cornices', 'chimneys']) assert.deepEqual(residential[key], retail[key]);
   }
 });
 
@@ -119,7 +119,7 @@ test('seeded decoration is deterministic, bounded and leaves surveyed geometry u
   assert.equal(JSON.stringify(b), original);
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729);
-    assert.ok(d.hvacUnits.length <= 1);
+    assert.ok(d.chimneys.length <= 2);
     assert.ok(d.awnings.length <= 4);
     for (const item of Object.values(d).flat()) assert.ok(Number.isFinite(item.x + item.y + item.z + item.ry));
   }
