@@ -6,6 +6,7 @@ import { pavedAreaGeometry, outsidePavedAreas, insidePavedArea } from './paved-a
 import { stairGeometry } from './stair-mesh.js';
 import { isFlight } from './stairs.js';
 import { STREETS, PAVED_AREAS } from './street-geodata.js';
+import { createTramCorridor } from './tram-corridor.js';
 import { TERRAIN_GRID, groundHeight, groundSlope } from './terrain.js';
 
 // The terrain, with the surveyed streets draped over it as ribbons.
@@ -33,37 +34,56 @@ function densify(points) {
   return out;
 }
 
-function appendRibbon(positions, indices, source, width, lift) {
+function ribbonFrame(source) {
   const points = densify(source);
-  const half = width / 2;
   const normals = [];
   for (let i = 0; i < points.length - 1; i++) {
     const dx = points[i + 1][0] - points[i][0], dz = points[i + 1][1] - points[i][1];
     const length = Math.hypot(dx, dz) || 1;
     normals.push([-dz / length, dx / length]);
   }
-  const base = positions.length / 3;
-  for (let i = 0; i < points.length; i++) {
+  return points.map(([x, z], i) => {
     const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)];
     let nx = a[0] + b[0], nz = a[1] + b[1];
     const length = Math.hypot(nx, nz);
     if (length < 1e-6) { nx = b[0]; nz = b[1]; } else { nx /= length; nz /= length; }
     const miter = Math.min(MAX_MITER, 1 / Math.max(0.01, nx * b[0] + nz * b[1]));
-    const [x, z] = points[i];
-    const lx = x + nx * half * miter, lz = z + nz * half * miter, rx = x - nx * half * miter, rz = z - nz * half * miter;
-    positions.push(lx, groundHeight(lx, lz) + lift, lz, rx, groundHeight(rx, rz) + lift, rz);
-  }
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = base + i * 2;
-    indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    return { x, z, nx, nz, miter, tx: b[1], tz: -b[0] };
+  });
+}
+
+function appendStrips(positions, indices, frame, spansAt, lift) {
+  const laneCount = spansAt(frame[0]).length;
+  for (let lane = 0; lane < laneCount; lane++) {
+    const base = positions.length / 3;
+    const spans = frame.map((f) => spansAt(f)[lane]);
+    for (let i = 0; i < frame.length; i++) {
+      const { x, z, nx, nz, miter } = frame[i];
+      const [inner, outer] = spans[i];
+      const lx = x + nx * outer * miter, lz = z + nz * outer * miter, rx = x + nx * inner * miter, rz = z + nz * inner * miter;
+      positions.push(lx, groundHeight(lx, lz) + lift, lz, rx, groundHeight(rx, rz) + lift, rz);
+    }
+    for (let i = 0; i < frame.length - 1; i++) {
+      if (spans[i][0] === spans[i][1] && spans[i + 1][0] === spans[i + 1][1]) continue;
+      const a = base + i * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
   }
 }
 
-function ribbonMesh(streets, y, material, name) {
+function appendRibbon(positions, indices, source, width, lift, carve) {
+  const half = width / 2;
+  const spansAt = carve
+    ? (f) => carve(f.x, f.z, f.tx, f.tz, f.nx, f.nz, half)
+    : () => [[-half, half]];
+  appendStrips(positions, indices, ribbonFrame(source), spansAt, lift);
+}
+
+function ribbonMesh(streets, y, material, name, carve) {
   const positions = [];
   const indices = [];
   for (const street of streets) {
-    if (street.points.length >= 2) appendRibbon(positions, indices, street.points, street.width, y(street));
+    if (street.points.length >= 2) appendRibbon(positions, indices, street.points, street.width, y(street), carve);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -150,7 +170,7 @@ function buildGround(scene) {
   const bySize = (a, b) => b.width - a.width;
   group.add(ribbonMesh(footways.sort(bySize), () => PEDESTRIAN_HEIGHT, pavingMaterial, 'Footways'));
   group.add(ribbonMesh(settsStreets.sort(bySize), () => PEDESTRIAN_HEIGHT, createSettsMaterial(), 'PedestrianStreets'));
-  group.add(ribbonMesh(roads.sort(bySize), () => ROAD_HEIGHT, createRoadSurfaceMaterial(), 'Streets'));
+  group.add(ribbonMesh(roads.sort(bySize), () => ROAD_HEIGHT, createRoadSurfaceMaterial(), 'Streets', createTramCorridor().carve));
 
   PAVING_MATERIALS.forEach((createMaterial, paving) => {
     const areas = PAVED_AREAS.filter((a) => a.paving === paving);

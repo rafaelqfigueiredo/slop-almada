@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TramTrack } from './tram-track.js';
+import { PARALLEL_SINE } from './tram-corridor.js';
 
 const GAUGE_HALF = 0.7175;
 const RAIL_WIDTH = 0.07;
@@ -17,7 +18,11 @@ const WIRE_THICKNESS = 0.04;
 const DECK_WIDTH = 4.6;
 const DECK_THICKNESS = 0.9;
 const PIER_SPACING = 24;
-const PAVED_MARGIN = 0.6;
+const CROSSING_MARGIN = 0.6;
+const KERB_MARGIN = 2.4;
+const KERB_WIDTH = 0.28;
+const KERB_HEIGHT = 0.1;
+const KERB = new THREE.Color(0xb9b6ae);
 const STREET_CELL = 40;
 const SAMPLE_STEP = 2;
 
@@ -44,26 +49,34 @@ function streetIndex(streets) {
       for (let k = 0; k <= pieces; k++) add(ax + (bx - ax) * k / pieces, az + (bz - az) * k / pieces, street);
     }
   }
-  const distanceToStreet = (x, z, street) => {
-    let best = Infinity;
+  const nearestSegment = (x, z, street) => {
+    let best = { gap: Infinity };
     for (let i = 0; i < street.points.length - 1; i++) {
       const [ax, az] = street.points[i], [bx, bz] = street.points[i + 1];
       const dx = bx - ax, dz = bz - az;
-      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-      best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t) - street.width / 2);
+      const length = Math.hypot(dx, dz) || 1;
+      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (length * length)));
+      const gap = Math.hypot(x - ax - dx * t, z - az - dz * t) - street.width / 2;
+      if (gap < best.gap) best = { gap, dx: dx / length, dz: dz / length };
     }
     return best;
   };
-  return (x, z) => {
+  return (x, z, heading, margin) => {
+    const tx = Math.sin(heading), tz = Math.cos(heading);
     const cx = Math.floor(x / STREET_CELL), cz = Math.floor(z / STREET_CELL);
+    let found = null;
     for (let i = cx - 1; i <= cx + 1; i++) {
       for (let j = cz - 1; j <= cz + 1; j++) {
         for (const street of cells.get(`${i},${j}`) ?? []) {
-          if (distanceToStreet(x, z, street) < PAVED_MARGIN) return true;
+          if (street.pedestrian) continue;
+          const hit = nearestSegment(x, z, street);
+          if (hit.gap >= margin) continue;
+          if (Math.abs(hit.dx * tz - hit.dz * tx) > PARALLEL_SINE) return 'crossing';
+          found = 'alongside';
         }
       }
     }
-    return false;
+    return found;
   };
 }
 
@@ -151,9 +164,21 @@ function instanced(geometry, material, matrices, name) {
   return mesh;
 }
 
+function kerbRuns(samples, side) {
+  const runs = [];
+  let start = -1;
+  samples.forEach((p, i) => {
+    const on = !p.bridge && p.roadBeside[side < 0 ? 0 : 1];
+    if (on && start < 0) start = i;
+    if (!on && start >= 0) { if (i - start > 1) runs.push([start, i]); start = -1; }
+  });
+  if (start >= 0 && samples.length - start > 1) runs.push([start, samples.length]);
+  return runs;
+}
+
 function buildTrackBed(rails, heightAt, streets) {
-  const isPaved = streetIndex(streets);
-  const grass = new Mesher(), ballast = new Mesher(), deck = new Mesher();
+  const isRoad = streetIndex(streets);
+  const grass = new Mesher(), ballast = new Mesher(), deck = new Mesher(), kerb = new Mesher();
   const railPositions = [], railIndices = [];
   const sleepers = [];
   const poles = [], piers = [], wire = [];
@@ -164,17 +189,27 @@ function buildTrackBed(rails, heightAt, streets) {
     tracks.push(track);
     const samples = samplesAlong(track);
     if (samples.length < 2) continue;
-    const strip = (width, lift, onGround) => {
-      const left = [], rightSide = [];
-      for (const p of samples) {
+    for (const p of samples) {
+      p.roadContact = isRoad(p.x, p.z, p.heading, CROSSING_MARGIN);
+      p.roadBeside = [-1, 1].map((side) => {
         const [rx, rz] = right(p.heading);
-        const lx = p.x - rx * width / 2, lz = p.z - rz * width / 2, qx = p.x + rx * width / 2, qz = p.z + rz * width / 2;
+        const reach = side * (GRASS_WIDTH / 2 + KERB_MARGIN);
+        return p.roadContact !== 'crossing' && isRoad(p.x + rx * reach, p.z + rz * reach, p.heading, 0.3) === 'alongside';
+      });
+    }
+    const strip = (width, lift, onGround, centre = 0, from = 0, to = samples.length) => {
+      const left = [], rightSide = [];
+      for (const p of samples.slice(from, to)) {
+        const [rx, rz] = right(p.heading);
+        const cx = p.x + rx * centre, cz = p.z + rz * centre;
+        const lx = cx - rx * width / 2, lz = cz - rz * width / 2, qx = cx + rx * width / 2, qz = cz + rz * width / 2;
         left.push([lx, (p.bridge || !onGround ? p.y : heightAt(lx, lz)) + lift, lz]);
         rightSide.push([qx, (p.bridge || !onGround ? p.y : heightAt(qx, qz)) + lift, qz]);
       }
       return [left, rightSide];
     };
-    const tint = (i) => (isPaved(samples[i].x, samples[i].z) ? PAVING : (Math.floor(samples[i].s / 14) % 2 ? GRASS : GRASS_DRY));
+    const crossing = (i) => samples[i].roadContact === 'crossing';
+    const tint = (i) => (crossing(i) ? PAVING : (Math.floor(samples[i].s / 14) % 2 ? GRASS : GRASS_DRY));
     if (rail.bridge) {
       const [l, r] = strip(DECK_WIDTH, 0, false);
       deck.quadStrip(l, r, DECK);
@@ -183,6 +218,12 @@ function buildTrackBed(rails, heightAt, streets) {
     } else {
       const [gl, gr] = strip(GRASS_WIDTH, GRASS_LIFT, true);
       grass.quadStrip(gl, gr, tint);
+      for (const side of [-1, 1]) {
+        for (const [from, to] of kerbRuns(samples, side)) {
+          const [kl, kr] = strip(KERB_WIDTH, GRASS_LIFT + KERB_HEIGHT, true, side * (GRASS_WIDTH - KERB_WIDTH) / 2, from, to);
+          kerb.quadStrip(kl, kr, KERB);
+        }
+      }
     }
     const [bl, br] = strip(BALLAST_WIDTH, rail.bridge ? 0.04 : BALLAST_LIFT, !rail.bridge);
     ballast.quadStrip(bl, br, rail.bridge ? new THREE.Color(0x6d6b68) : new THREE.Color(0x4a4640));
@@ -210,7 +251,7 @@ function buildTrackBed(rails, heightAt, streets) {
       }
     }
   }
-  return { grass, ballast, deck, railPositions, railIndices, sleepers, poles, piers, wire, tracks };
+  return { grass, ballast, deck, kerb, railPositions, railIndices, sleepers, poles, piers, wire, tracks };
 }
 
 function wireGeometry(segments) {
@@ -249,6 +290,7 @@ function buildTrack({ rails, streets, heightAt }) {
   };
   group.add(meshFor(bed.grass, 0.97, 'TramTrackbed'));
   group.add(meshFor(bed.ballast, 0.95, 'TramBallast'));
+  if (bed.kerb.positions.length) group.add(meshFor(bed.kerb, 0.85, 'TramKerb'));
   if (bed.deck.positions.length) {
     const deck = meshFor(bed.deck, 0.9, 'TramViaduct');
     deck.castShadow = true;
