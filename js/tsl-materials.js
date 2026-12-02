@@ -75,6 +75,7 @@ const cityUniforms = {
   uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
+  uNight: uniform(0.0),
   uCanyonBounce: uniform(0.52)
 };
 

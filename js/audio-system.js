@@ -2,6 +2,7 @@ import { createSynthResources, setControlRate } from './audio-synthesis.js';
 import { createEventResources, playEvent, createWindVoice, createCooVoice } from './audio-events.js';
 import { CityAudioSources } from './audio-sources.js';
 import { CityAcoustics } from './audio-acoustics.js';
+import { createRainVoice } from './rain-audio.js';
 
 const COO_RANGE = 30;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -165,6 +166,7 @@ class CityAudioSystem {
     this.reflectionFilter.Q.value = 0.5;
     this.reflections.connect(this.reverb).connect(this.reflectionFilter).connect(this.mix);
     this.wind = createWindVoice(context, this.resources, this.mix);
+    this.rain = createRainVoice(context, this.mix);
     context.onstatechange = () => this.onStateChange();
   }
 
@@ -255,7 +257,7 @@ class CityAudioSystem {
     return true;
   }
 
-  update(dt, elapsed, camera, night = false) {
+  update(dt, elapsed, camera, night = false, rain = 0) {
     if (!this.ready || !this.enabled || this.context?.state !== 'running' || document.hidden) return;
     this.accumulator += dt;
     if (this.accumulator < 0.1) return;
@@ -316,6 +318,7 @@ class CityAudioSystem {
     }
     Object.assign(this.windParams, { speed: Math.min(sources.motion, 50), altitude: position.y, traffic: 0, night: night ? 1 : 0, enclosure });
     this.wind.update(this.windParams, now);
+    this.rain.update(rain, enclosure, now);
     this.updatePigeons(now);
   }
 
@@ -326,6 +329,7 @@ class CityAudioSystem {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.reset();
     this.wind?.dispose(true);
+    this.rain?.dispose();
     this.disposeCoo();
     for (const node of [this.mix, this.compressor, this.master, this.reflections, this.reverb, this.reflectionFilter]) node?.disconnect();
     if (this.context) {

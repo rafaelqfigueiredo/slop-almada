@@ -23,6 +23,10 @@
   <link rel="modulepreload" href="./js/random.js" />
   <link rel="modulepreload" href="./js/tsl-materials.js" />
   <link rel="modulepreload" href="./js/trees.js" />
+  <link rel="modulepreload" href="./js/sky.js" />
+  <link rel="modulepreload" href="./js/sky-params.js" />
+  <link rel="modulepreload" href="./js/rain-audio.js" />
+  <link rel="modulepreload" href="./js/sky-model.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
   <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/terrain-geodata.js" />
@@ -103,6 +107,10 @@
     <defs>
       <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4.4" r="2"/><path d="M12.3 8.2 10.8 13.8M10.8 13.8 9.2 17.2 7.2 20.5M10.8 13.8l2.4 3 1.6 3.8M12.3 8.6 9.6 10.2l-.8 2.6M12.3 8.6l2.1 2.4 2.4.8"/></symbol>
       <symbol id="i-golden" viewBox="0 0 24 24"><path d="M3 17.5h18M7 17.5a5 5 0 0 1 10 0M12 5v3M5.6 9.6l2 1.6M18.4 9.6l-2 1.6M7.5 21h9"/></symbol>
+      <symbol id="i-sunrise" viewBox="0 0 24 24"><path d="M3 17.5h18M7 17.5a5 5 0 0 1 10 0M12 4.5v4M9.6 6.6 12 4.2l2.4 2.4M5.6 10.6l1.6 1.4M18.4 10.6 16.8 12M7.5 21h9"/></symbol>
+      <symbol id="i-cloud-sun" viewBox="0 0 24 24"><path d="M7 19.5a3.8 3.8 0 0 1-.4-7.6 5.3 5.3 0 0 1 10.2 1.3 3.2 3.2 0 0 1-.4 6.3zM9.5 4.5v2M4.3 6.6l1.4 1.4M3 11.5h2M14.7 6.6l-1.4 1.4"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 18.5a4 4 0 0 1-.4-8 6 6 0 0 1 11.6 1.4 3.3 3.3 0 0 1-.5 6.6z"/></symbol>
+      <symbol id="i-rain" viewBox="0 0 24 24"><path d="M6.5 14.5a4 4 0 0 1-.4-8 6 6 0 0 1 11.6 1.4 3.3 3.3 0 0 1-.5 6.6zM8 17.5l-1 2.5M12 17.5l-1 2.5M16 17.5l-1 2.5"/></symbol>
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5 7 7M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></symbol>
       <symbol id="i-twilight" viewBox="0 0 24 24"><path d="M3 15.5h18M7.5 19h9M8 15.5a4 4 0 0 1 8 0M17.5 4v3.2M15.9 5.6h3.2M7 7.4v1.8M6.1 8.3h1.8"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1z"/></symbol>
@@ -152,6 +160,9 @@
   <div class="hud hud-top-right">
     <div id="hud-toolbar" class="panel toolbar">
       <div class="time-switch" role="group" aria-label="Atmosphere &amp; time of day">
+        <button id="time-sunrise" class="time-btn" data-time="sunrise" type="button" title="Sunrise">
+          <svg class="icon" aria-hidden="true"><use href="#i-sunrise"/></svg><span class="seg-label">Sunrise</span>
+        </button>
         <button id="time-golden" class="time-btn" data-time="golden" type="button" title="Golden Hour">
           <svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg><span class="seg-label">Golden Hour</span>
         </button>
@@ -163,6 +174,21 @@
         </button>
         <button id="time-midnight" class="time-btn" data-time="midnight" type="button" title="Night 23:00">
           <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span class="seg-label">Night</span>
+        </button>
+      </div>
+      <span class="toolbar-divider" aria-hidden="true"></span>
+      <div class="time-switch" role="group" aria-label="Weather">
+        <button id="weather-clear" class="time-btn" data-weather="clear" type="button" title="Clear sky">
+          <svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span class="seg-label">Clear</span>
+        </button>
+        <button id="weather-partly" class="time-btn active" data-weather="partly" type="button" title="Partly cloudy">
+          <svg class="icon" aria-hidden="true"><use href="#i-cloud-sun"/></svg><span class="seg-label">Partly cloudy</span>
+        </button>
+        <button id="weather-overcast" class="time-btn" data-weather="overcast" type="button" title="Overcast">
+          <svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg><span class="seg-label">Overcast</span>
+        </button>
+        <button id="weather-rain" class="time-btn" data-weather="rain" type="button" title="Light rain">
+          <svg class="icon" aria-hidden="true"><use href="#i-rain"/></svg><span class="seg-label">Rain</span>
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>

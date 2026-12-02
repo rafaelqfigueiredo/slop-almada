@@ -8,7 +8,7 @@ const ZONES = [
   { name: 'Sao Joao Baptista', path: SAO_JOAO_AVENUE, radius: 100, weight: 1 }
 ];
 
-const TIME_DENSITY = { golden: 1, midday: 0.9, twilight: 0.55, midnight: 0.12 };
+const TIME_DENSITY = { dawn: 0.2, sunrise: 0.6, golden: 1, midday: 0.9, twilight: 0.55, midnight: 0.12 };
 
 const smoothstep = (edge0, edge1, x) => {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));

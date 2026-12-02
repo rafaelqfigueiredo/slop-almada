@@ -25,6 +25,7 @@ import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
+import { parseSkyParams } from './sky-params.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 import { createPigeons } from './pigeons.js';
@@ -262,6 +263,7 @@ async function initApp() {
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
   const cameraButtons = document.querySelectorAll('[data-camera]');
   const timeButtons = document.querySelectorAll('[data-time]');
+  const weatherButtons = document.querySelectorAll('[data-weather]');
   const hudToggleBtn = document.getElementById('btn-toggle-hud');
 
   const elFps = document.getElementById('hud-fps');
@@ -320,6 +322,13 @@ async function initApp() {
     });
   }
 
+  function selectWeather(weatherId, instant = false) {
+    lightingSystem.setWeather(weatherId, instant);
+    weatherButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-weather') === lightingSystem.weatherId);
+    });
+  }
+
   // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
   // names the element they sit above / below, data-align the one whose right edge they line up with
   const popovers = document.querySelectorAll('.popover[popover]');
@@ -374,6 +383,10 @@ async function initApp() {
     btn.addEventListener('click', () => {
       selectTime(btn.getAttribute('data-time'));
     });
+  });
+
+  weatherButtons.forEach((btn) => {
+    btn.addEventListener('click', () => selectWeather(btn.getAttribute('data-weather')));
   });
 
   // A mouse click mustn't leave the focus on a HUD button, or Space (jump) and Enter would press it again
@@ -512,7 +525,18 @@ async function initApp() {
 
   renderControlHints();
   selectCamera('chase', true);
-  selectTime('midday', true);
+  const skyParams = parseSkyParams(window.location.search);
+  selectTime(skyParams.presetId || 'midday', true);
+  if (skyParams.hour !== null && !skyParams.presetId) {
+    lightingSystem.setHour(skyParams.hour);
+    lightingSystem.refresh(true);
+    timeButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-time') === lightingSystem.activePresetId);
+    });
+  }
+  selectWeather(skyParams.weather || 'partly', true);
+  lightingSystem.setDayLength(skyParams.cycleMinutes);
+  if (skyParams.at) controllerManager.teleportTo(skyParams.at.x, skyParams.at.z, skyParams.at.heading);
   markInit('ui');
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
@@ -619,9 +643,12 @@ async function initApp() {
     trees.update(cameraSystem.camera);
     pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer());
     crowd.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer(), lightingSystem.activePresetId);
-    lightingSystem.update(cameraSystem.currentPos);
+    lightingSystem.update(cameraSystem.currentPos, dt);
     colorGrade.update();
-    audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
+    const sky = lightingSystem.skyState();
+    colorGrade.setWeather(sky);
+    if (!lightingSystem.transition && !colorGrade.transitioning) colorGrade.lookBetween(sky.timeline.from.id, sky.timeline.to.id, sky.timeline.t);
+    audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.night > 0.5, lightingSystem.rainAmount);
     if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
     for (const root of dynamicRoots) root?.updateMatrixWorld();
 

@@ -5,6 +5,7 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const lightingSource = readFileSync(join(__dirname, '../js/lighting.js'), 'utf8');
+const skyModelSource = readFileSync(join(__dirname, '../js/sky-model.js'), 'utf8');
 
 const WebGLCoordinateSystem = 2000;
 const WebGPUCoordinateSystem = 2001;
@@ -12,9 +13,14 @@ const WebGPUCoordinateSystem = 2001;
 class Color {
   constructor(hex = 0xffffff) { this.setHex(hex); }
   setHex(hex) { this.r = ((hex >> 16) & 255) / 255; this.g = ((hex >> 8) & 255) / 255; this.b = (hex & 255) / 255; return this; }
+  setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; }
   copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; }
   lerp(c, t) { this.r += (c.r - this.r) * t; this.g += (c.g - this.g) * t; this.b += (c.b - this.b) * t; return this; }
   multiplyScalar(s) { this.r *= s; this.g *= s; this.b *= s; return this; }
+}
+
+class Matrix3 {
+  copy() { return this; }
 }
 
 class Vector2 {
@@ -718,6 +724,7 @@ function loadLighting(globals = {}) {
     Scene,
     HemisphereLight,
     PMREMGenerator,
+    Matrix3,
     WebGLCoordinateSystem,
     WebGPUCoordinateSystem
   };
@@ -741,7 +748,8 @@ function loadLighting(globals = {}) {
     max: () => makeTSLNode(),
     exp: () => makeTSLNode(),
     abs: () => makeTSLNode(),
-    select: () => makeTSLNode()
+    select: () => makeTSLNode(),
+    smoothstep: () => makeTSLNode()
   };
 
   const cityUniforms = {
@@ -751,7 +759,8 @@ function loadLighting(globals = {}) {
     uSkySunDir: { value: new Vector3() },
     uInteriorGlow: { value: 0 },
     uRoadWetness: { value: 0 },
-    uCanyonBounce: { value: 0 }
+    uCanyonBounce: { value: 0 },
+    uNight: { value: 0 }
   };
 
   const mod = loadModule(lightingSource, {
@@ -763,7 +772,9 @@ function loadLighting(globals = {}) {
       'three/addons/objects/SkyMesh.js': { SkyMesh },
       'three/addons/lights/SunLight.js': { SunLight },
       'three/addons/lights/SunLightNode.js': { SunLightNode: class SunLightNode {} },
-      './tsl-materials.js': { cityUniforms }
+      './tsl-materials.js': { cityUniforms },
+      './sky.js': { createNightSky: () => () => makeTSLNode(), starRotationAt: () => new Matrix3() },
+      './sky-model.js': loadModule(skyModelSource, { filename: 'sky-model.js' })
     }
   });
 
