@@ -1,8 +1,9 @@
 import { createSynthResources, setControlRate } from './audio-synthesis.js';
-import { createEventResources, playEvent, createWindVoice } from './audio-events.js';
+import { createEventResources, playEvent, createWindVoice, createCooVoice } from './audio-events.js';
 import { CityAudioSources } from './audio-sources.js';
 import { CityAcoustics } from './audio-acoustics.js';
 
+const COO_RANGE = 30;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const smooth = (param, value, now, time = 0.035, immediate = false) => {
   param.cancelScheduledValues(now);
@@ -78,6 +79,10 @@ class SpatialEmitter {
 class CityAudioSystem {
   constructor(simulation, { onStateChange = () => {} } = {}) {
     this.sources = new CityAudioSources(simulation);
+    this.pigeonSounds = simulation.pigeonSounds || { coo: null, scatters: [] };
+    this.coo = null;
+    this.cooSource = { x: 0, y: 0, z: 0, gain: 0, seed: 0 };
+    this.cooHeardAt = 0;
     this.acoustics = new CityAcoustics(simulation.controllerManager);
     this.onStateChange = onStateChange;
     this.context = null;
@@ -184,6 +189,7 @@ class CityAudioSystem {
   }
 
   reset() {
+    this.disposeCoo();
     for (const event of this.events) { event.voice.dispose(true); event.emitter.dispose(); }
     this.events.length = 0;
     this.states = new WeakMap();
@@ -193,6 +199,28 @@ class CityAudioSystem {
       this.master.gain.cancelScheduledValues(this.context.currentTime);
       this.master.gain.setValueAtTime(0, this.context.currentTime);
     }
+  }
+
+  disposeCoo() {
+    if (!this.coo) return;
+    this.coo.voice.dispose();
+    this.coo.emitter.dispose();
+    this.coo = null;
+  }
+
+  updatePigeons(now) {
+    const { coo, scatters } = this.pigeonSounds;
+    if (coo) {
+      Object.assign(this.cooSource, coo);
+      this.cooHeardAt = now;
+      if (!this.coo) {
+        const emitter = new SpatialEmitter(this.context, this.mix, this.reflections, this.acoustics, 1.8, 0, false);
+        this.coo = { emitter, voice: createCooVoice(this.context, this.resources, emitter.input) };
+      }
+    } else this.cooSource.gain = 0;
+    if (this.coo && !coo && now - this.cooHeardAt > 1.5) this.disposeCoo();
+    this.coo?.emitter.update(this.cooSource, this.listener, now, COO_RANGE);
+    for (const scatter of scatters.splice(0)) this.emit('flutter', scatter, { seed: scatter.time * 1000 });
   }
 
   state(source, now) {
@@ -287,6 +315,7 @@ class CityAudioSystem {
     }
     Object.assign(this.windParams, { speed: Math.min(sources.motion, 50), altitude: position.y, traffic: 0, night: night ? 1 : 0, enclosure });
     this.wind.update(this.windParams, now);
+    this.updatePigeons(now);
   }
 
   dispose() {
@@ -296,6 +325,7 @@ class CityAudioSystem {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.reset();
     this.wind?.dispose(true);
+    this.disposeCoo();
     for (const node of [this.mix, this.compressor, this.master, this.reflections, this.reverb, this.reflectionFilter]) node?.disconnect();
     if (this.context) {
       this.context.onstatechange = null;

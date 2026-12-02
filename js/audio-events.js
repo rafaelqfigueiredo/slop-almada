@@ -286,6 +286,43 @@ function signal(ctx, walk) {
   }, 0.45);
 }
 
+function cooLoop(ctx, seed) {
+  const duration = 7;
+  const random = randomSource(seed);
+  const coos = [];
+  for (let start = 0.2; start < duration - 1.2;) {
+    const length = 0.4 + random() * 0.35;
+    coos.push({ start, length, pitch: 330 + random() * 110, rise: 0.12 + random() * 0.14, wobble: 16 + random() * 8, level: 0.5 + random() * 0.5 });
+    start += length + 0.15 + random() * (random() < 0.4 ? 1.8 : 0.5);
+  }
+  return makeBuffer(ctx, duration, (t) => {
+    let sample = 0;
+    for (const coo of coos) {
+      const local = t - coo.start;
+      if (local < 0 || local > coo.length) continue;
+      const progress = local / coo.length;
+      const envelope = Math.sin(Math.PI * progress) ** 1.6 * coo.level;
+      const phase = TAU * coo.pitch * (local + coo.rise * coo.length / Math.PI * (1 - Math.cos(Math.PI * progress)));
+      const roll = 0.75 + 0.25 * Math.sin(TAU * coo.wobble * local);
+      sample += (Math.sin(phase) + 0.45 * Math.sin(2 * phase) + 0.18 * Math.sin(3 * phase)) * envelope * roll;
+    }
+    return sample;
+  }, 0.5);
+}
+
+function wingFlutter(ctx, seed) {
+  const random = randomSource(seed);
+  let low = 0;
+  const beats = [];
+  for (let at = 0.01, rate = 9 + random() * 2; at < 1.0; at += 1 / rate, rate += 0.8) beats.push(at);
+  return makeBuffer(ctx, 1.15, (t) => {
+    low += ((random() * 2 - 1) - low) * 0.35;
+    let clap = 0;
+    for (const at of beats) if (t >= at) clap += Math.exp(-(t - at) * 55);
+    return low * clap * smoothstep(t / 0.04) * Math.exp(-t * 2.2);
+  }, 0.5);
+}
+
 export function createEventResources(ctx, resources) {
   const speakers = [
     { pitch: 99, formants: 0.88, breath: 0.06 }, { pitch: 119, formants: 0.94, breath: 0.10 },
@@ -302,6 +339,8 @@ export function createEventResources(ctx, resources) {
       metal: Array.from({ length: 3 }, (_, i) => crashMetal(ctx, i + 401)),
       debris: Array.from({ length: 3 }, (_, i) => crashDebris(ctx, i + 501))
     },
+    pigeonCoo: cooLoop(ctx, 71),
+    flutters: [0, 1, 2].map((i) => wingFlutter(ctx, 601 + i)),
     gusts: gustBuffer(ctx),
     signalTick: signal(ctx, false),
     signalWalk: signal(ctx, true)
@@ -312,7 +351,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
   const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35 };
+  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, flutter: 0.5 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -378,6 +417,8 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
       when = end + 0.065 + random() * 0.13;
       variant = (variant + 1 + Math.floor(random() * (voice.length - 1))) % voice.length;
     }
+  } else if (kind === 'flutter') {
+    play(resources.flutters[Math.floor(random() * resources.flutters.length)], start, 0.92 + random() * 0.16);
   } else if (kind === 'horn') {
     play(resources.horns[Math.floor(random() * resources.horns.length)], start, 0.94 + random() * 0.12);
   } else if (kind === 'crash') {
@@ -484,6 +525,24 @@ export function createWindVoice(ctx, resources, output) {
       master.gain.setTargetAtTime(0, now, 0.015);
       for (const source of sources) source.stop(now + fade);
       if (!fade) disconnect();
+    }
+  };
+}
+
+export function createCooVoice(ctx, resources, output) {
+  const level = ctx.createGain();
+  level.gain.value = 0.16;
+  level.connect(output);
+  const source = ctx.createBufferSource();
+  source.buffer = resources.pigeonCoo;
+  source.loop = true;
+  source.connect(level);
+  source.start(ctx.currentTime, Math.random() * resources.pigeonCoo.duration);
+  return {
+    dispose() {
+      source.stop();
+      source.disconnect();
+      level.disconnect();
     }
   };
 }

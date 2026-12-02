@@ -24,6 +24,8 @@ import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
+import { createPigeons } from './pigeons.js';
+import { groundHeight, isWater, isWalkable } from './terrain.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -138,11 +140,12 @@ async function initApp() {
   // 4. Initialize the player controller & camera system
   await showLoadingStage('Preparing player and controls...', 'controllers');
   const controllerManager = new PlayerController(scene, cityBlocks.colliders);
+  const pigeons = createPigeons(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable });
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
   const touchControls = new TouchControls(controllerManager);
   const soundButton = document.getElementById('btn-sound');
-  const audioSystem = new CityAudioSystem({ controllerManager }, {
+  const audioSystem = new CityAudioSystem({ controllerManager, pigeonSounds: pigeons.sound }, {
     onStateChange: updateSoundButton
   });
   function updateSoundButton() {
@@ -602,6 +605,7 @@ async function initApp() {
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     trees.update(cameraSystem.camera);
+    pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer());
     lightingSystem.update(cameraSystem.currentPos);
     colorGrade.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');

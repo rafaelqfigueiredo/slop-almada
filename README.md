@@ -32,6 +32,14 @@ The game walks on real terrain.
 The terrain mesh, the street ribbons, the buildings, the trees, the camera and the player all read it.
 Land at sea level is the Tagus, drawn as a water plane, and the shoreline and slopes steeper than about 24 degrees stop the player.
 
+## Pigeons
+
+`js/pigeons.js` puts up to 64 flocks of 5 to 12 city pigeons on open ground near the streets: squares, the waterfront and pedestrian streets.
+`js/pigeon-placement.js` chooses the spots from the street and building data, never inside or near buildings and never in water, and the birds stand on `groundHeight(x, z)`.
+`js/pigeon-flock.js` is the state machine: idle pecking and shuffling, a scatter when the player comes within 8 m (further when walking fast), a low circle inside the open space around the flock, a flight to another spot that is clear of buildings, and settling.
+One instanced mesh draws all birds, with the wing flap and head bobs done in the vertex shader (`js/pigeon-model.js`), and flocks beyond about 170 m are not simulated or drawn.
+The sound is a quiet cooing near an idle flock and a wing flutter when one scatters, both in the audio modules and muted with the rest of the sound.
+
 ## Regenerating the data
 
 The generators need Node 18 or newer.
