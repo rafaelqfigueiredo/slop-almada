@@ -41,6 +41,7 @@ import { buildLandmarks } from './landmarks.js';
 import { buildCitySigns, facadeSpots } from './city-signs.js';
 import { planBusStops, buildBusStops } from './bus-stops.js';
 import { buildCityFeatures, planLotSpots } from './city-features.js';
+import { createFerries } from './ferries.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
@@ -48,7 +49,7 @@ import { pavementWidth } from './sidewalks.js';
 import { planStreetProps, createStreetProps } from './street-props.js';
 import { createClearanceField } from './pigeon-placement.js';
 import { SHOPS } from './shop-geodata.js';
-import { groundHeight, terrainHeight, isWater, isWalkable, SIDEWALKS } from './terrain.js';
+import { groundHeight, terrainHeight, isWater, isWalkable, SIDEWALKS, WATER_LEVEL } from './terrain.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -232,6 +233,8 @@ async function initApp() {
     ok: (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && !tramCorridor.contains(x, z, r + 0.5) && stopClearance.clearance(x, z) >= r
   });
   cityBlocks.colliders.push(...cityFeatures.colliders);
+  // The ferries from Cacilhas, on the route OpenStreetMap maps (ferries.js).
+  const ferries = createFerries(scene, CITY.ferries, { bounds: WORLD_BOUNDS, waterLevel: WATER_LEVEL });
   // Real street-name plaques, door numbers and building names (OpenStreetMap only).
   buildCitySigns(scene, { streets: STREETS, buildings: REAL_BUILDINGS, city: CITY, groundHeight });
   markInit('parked');
@@ -995,7 +998,7 @@ async function initApp() {
   }
 
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { scene, busStops, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
+  globalThis.__almada = { scene, busStops, ferries, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
 
   renderControlHints();
   selectCamera('chase', true);
@@ -1110,6 +1113,7 @@ async function initApp() {
 
     gamepadControls.update(dt);
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
+    ferries.update(dt);
     signalPlan.tick(dt);
     signalHeads.update(signalPlan.time);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
