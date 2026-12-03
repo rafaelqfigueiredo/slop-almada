@@ -33,3 +33,22 @@ test('one-way lanes, alleys and pedestrian streets get no centre line', () => {
   assert.equal(quads(lane) + quads(alley) + quads(walk), 0);
   assert.ok(quads(road) >= 14, 'a dash every 7 m');
 });
+
+test('given the mapped crossings, zebras go there and only there, and the centre line breaks for them', () => {
+  const road = [{ width: 8, points: [[0, 0], [100, 0]] }];
+  const none = roadPaint(road, flat, { crossings: [] });
+  assert.equal(none.crossings, 0);
+  const one = roadPaint(road, flat, { crossings: [[40, 0.3, 'zebra'], [70, 0, 'unmarked'], [40, 30, 'zebra']] });
+  assert.equal(one.crossings, 1, 'the unmarked one and the one off the road are not painted');
+  const xs = [];
+  for (let i = 0; i < one.positions.length; i += 3) xs.push(one.positions[i]);
+  assert.ok(xs.some((x) => Math.abs(x - 38.5) < 0.01) && xs.some((x) => Math.abs(x - 41.5) < 0.01), 'a 3 m zebra centred on x = 40');
+  const centreLine = [];
+  for (let i = 0; i < one.positions.length; i += 3) if (Math.abs(one.positions[i + 2]) < 0.07) centreLine.push(one.positions[i]);
+  assert.ok(!centreLine.some((x) => x > 38.1 && x < 41.9), 'no centre line through the zebra');
+});
+
+test('one-way roads get no centre line', () => {
+  const paint = roadPaint([{ width: 8, oneway: 1, points: [[0, 0], [100, 0]] }], flat, { crossings: [] });
+  assert.equal(paint.indices.length, 0);
+});

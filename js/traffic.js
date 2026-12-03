@@ -36,7 +36,7 @@ const BODY_SHARE = [0.5, 0.9, 1]; // hatchback, sedan, van
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null }) {
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
@@ -191,7 +191,12 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     } else {
       toNode = edge.length - car.s;
       const node = network.nodes[edge.to];
-      if (node.junction) {
+      // A red light (signals: traffic-signals.js): stop at the line, and claim nothing meanwhile.
+      const stop = signals ? signals.stopDistance(edge, toNode, car.speed, BRAKING) : Infinity;
+      if (stop !== Infinity) {
+        vMax = Math.min(vMax, Math.sqrt(2 * BRAKING * stop), stop * 0.8);
+        if (car.claim === node) releaseClaim(car);
+      } else if (node.junction) {
         vMax = Math.min(vMax, JUNCTION_SPEED + toNode * 0.45);
         if (toNode < CLAIM_RANGE) {
           const holder = node.claimedBy;

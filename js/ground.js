@@ -12,6 +12,7 @@ import { createTramCorridor } from './tram-corridor.js';
 import { TERRAIN_GRID, terrainHeight as groundHeight, groundSlope, SIDEWALKS } from './terrain.js';
 import { KERB_HEIGHT } from './sidewalks.js';
 import { roadPaint } from './road-paint.js';
+import { CITY } from './city-geodata.js';
 
 // The terrain, with the surveyed streets draped over it as ribbons.
 
@@ -284,7 +285,7 @@ function buildGround(scene) {
     group.add(mesh);
   });
 
-  const paint = roadPaint(STREETS, groundHeight);
+  const paint = roadPaint(STREETS, groundHeight, { crossings: CITY.crossings });
   const paintGeometry = new THREE.BufferGeometry();
   paintGeometry.setAttribute('position', new THREE.BufferAttribute(paint.positions, 3));
   paintGeometry.setIndex(paint.indices);

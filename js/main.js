@@ -32,6 +32,7 @@ import { createPigeons } from './pigeons.js';
 import { createCrowd } from './crowd.js';
 import { createTramCorridor } from './tram-corridor.js';
 import { buildRoadNetwork } from './traffic-lanes.js';
+import { createSignalPlan, buildSignalHeads } from './traffic-signals.js';
 import { buildParkedCars } from './parked-cars.js';
 import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
@@ -203,6 +204,10 @@ async function initApp() {
   markInit('trees');
   const tramCorridor = createTramCorridor();
   const roadNetwork = buildRoadNetwork(STREETS, { carve: tramCorridor.carve });
+  // The traffic lights OpenStreetMap maps: a cycle per junction that the traffic obeys.
+  const signalPlan = createSignalPlan(roadNetwork, CITY.signals);
+  const signalHeads = buildSignalHeads(scene, signalPlan, roadNetwork, { groundHeight });
+  console.info(`[signals] ${signalPlan.nodes.length} signalled junctions, ${signalHeads.heads.length} signal heads`);
   const junctions = roadNetwork.nodes.filter((node) => node.edges.filter((edge) => !edge.escape).length >= 3);
   const parkedCars = buildParkedCars(scene, {
     streets: STREETS, colliders: cityBlocks.colliders, trees: REAL_TREES, carve: tramCorridor.carve, junctions
@@ -243,6 +248,7 @@ async function initApp() {
   const tram = new TramSystem({ scene, streets: STREETS, heightAt: terrainHeight, audio: audioSystem });
   controllerManager.movingObstacles.push(tram);
   const traffic = createTraffic(scene, {
+    signals: signalPlan,
     network: roadNetwork, tram, audio: audioSystem,
     displaced: (out) => parkedCars.displacedSpots(out)
   });
@@ -1088,6 +1094,8 @@ async function initApp() {
 
     gamepadControls.update(dt);
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
+    signalPlan.tick(dt);
+    signalHeads.update(signalPlan.time);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
     controllerManager.update(dt);
     if (controllerManager.mode === 'drive') streetProps.collideCar(controllerManager.car, dt);
