@@ -6,8 +6,8 @@ const INDEX_CELL = 40;
 const MAX_CLEARANCE = 16;
 const MIN_PERCH_CLEARANCE = 3.5;
 const MIN_FLOCK_CLEARANCE = 5;
-const FLOCK_SEPARATION = 45;
-const MAX_FLOCKS = 64;
+const FLOCK_SEPARATION = 26;
+const MAX_FLOCKS = 170;
 const DENSITY_CAP = 14;
 const STREET_REACH = 14;
 const SHORE_REACH = 36;
@@ -162,7 +162,7 @@ function placePigeonFlocks({ streets, colliders, isWater, isWalkable }) {
     if (perch.clearance < MIN_FLOCK_CLEARANCE) continue;
     if (placed.some((p) => Math.hypot(p.x - perch.x, p.z - perch.z) < FLOCK_SEPARATION)) continue;
     placed.push(perch);
-    const size = 5 + Math.floor(prand(perch.x, perch.z, 4) * 8);
+    const size = 6 + Math.floor(prand(perch.x, perch.z, 4) * 12);
     flocks.push({ x: perch.x, z: perch.z, size, clearance: perch.clearance, seed: Math.floor(prand(perch.x, perch.z, 5) * 1e6) });
   }
   return { flocks, perches, field, perchIndex: createSpatialIndex(perches, 30) };

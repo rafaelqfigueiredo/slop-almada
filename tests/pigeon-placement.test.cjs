@@ -36,8 +36,8 @@ test('the same city gives the same flocks', () => {
   assert.deepEqual(a.flocks, b.flocks);
 });
 
-test('flocks have 5 to 12 birds', () => {
-  for (const flock of city().flocks) assert.ok(flock.size >= 5 && flock.size <= 12, `size ${flock.size}`);
+test('flocks have 6 to 17 birds', () => {
+  for (const flock of city().flocks) assert.ok(flock.size >= 6 && flock.size <= 17, `size ${flock.size}`);
 });
 
 test('flocks stand in the open, away from buildings and the water', () => {
