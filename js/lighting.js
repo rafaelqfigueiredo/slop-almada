@@ -640,6 +640,7 @@ class LightingSystem {
     cityUniforms.uRoadWetness.value = s.roadWetness;
     cityUniforms.uCanyonBounce.value = s.canyonBounce;
     cityUniforms.uNight.value = s.night;
+    if (cityUniforms.uHour) cityUniforms.uHour.value = this.hour;
 
     this.scene.environmentIntensity = s.envIntensity;
     if (bake) this.bakeEnvironmentMap();

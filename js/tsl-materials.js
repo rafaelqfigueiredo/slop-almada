@@ -76,6 +76,7 @@ const cityUniforms = {
   uInteriorGlow: uniform(0.78),
   uRoadWetness: uniform(0.38),
   uNight: uniform(0.0),
+  uHour: uniform(13.6), // The clock: shops with real opening hours (opening-hours.js) open and close by it
   uCanyonBounce: uniform(0.52)
 };
 
@@ -655,7 +656,11 @@ function storefront(wall, shop, y) {
     const out = mat3(vec3(0.07, 0.068, 0.064), vec3(0), vec3(0.55, 0, 0)).toVar();
     If(mask.greaterThan(0.001), () => {
       const id = vec2(shop.x, 0);
-      const lit = shop.z;
+      // shop.z: 0 or 1 (dark or lit in the evening), or -(mask + 1) for a shop with real opening hours, open in the
+      // hours whose bits are set (opening-hours.js): then it is lit and its gate is up exactly while it is open
+      const known = step(shop.z, -0.5);
+      const hourBit = mod(floor(shop.z.negate().sub(1).max(0).div(exp2(floor(cityUniforms.uHour)))), 2);
+      const lit = mix(shop.z.clamp(0, 1), hourBit, known);
       const choice = hash2D(id.add(vec2(3.1, 17.2)));
       const style = hash2D(id.add(vec2(5.3, 71.9)));
       const signPick = hash2D(id.add(vec2(61.7, 2.9)));
@@ -694,7 +699,8 @@ function storefront(wall, shop, y) {
       const dark = float(1).sub(lit);
       const vacant = dark.mul(step(gatePick, 0.25));
       const closeAt = mix(0.55, 1.35, fract(gatePick.mul(7.31)));
-      const lowered = max(vacant, dark.mul(smoothstep(closeAt.sub(0.06), closeAt.add(0.06), cityUniforms.uInteriorGlow)));
+      const routine = max(vacant, dark.mul(smoothstep(closeAt.sub(0.06), closeAt.add(0.06), cityUniforms.uInteriorGlow)));
+      const lowered = mix(routine, float(1).sub(hourBit), known);
       const gateBottom = mix(float(2.88), float(0.22), lowered);
       const gate = band(x, 0.1, width.sub(0.1), fw.x).mul(band(y, gateBottom, 2.88, fw.y)).toVar();
       const slats = filteredPulse(fract(y.sub(gateBottom).div(0.095)), 0, 0.2, fw.y.div(0.095));

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
 import { polygonContains } from './building-collision.js';
 import { shopsAlong, shopAt } from './building-details.js';
+import { slotHoursCode } from './opening-hours.js';
 import { groundHeight } from './terrain.js';
 import { wallRuns, maxRiseOf } from './building-foundations.js';
 
@@ -184,7 +185,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
                 shop.bases.push(run.origin);
                 // Metres from the shop's left end, its width and the top of its front; who keeps it
                 shop.walls.push(k % 2 ? shopWidth : 0, shopWidth, groundFloor);
-                shop.shops.push(shopSeed, namePick, lit ? 1 : 0, awningShops.has(id) ? 1 : 0);
+                shop.shops.push(shopSeed, namePick, slotHoursCode(id) ?? (lit ? 1 : 0), awningShops.has(id) ? 1 : 0);
               }
               shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
             }

@@ -23,7 +23,7 @@ const details = loadModule(readFileSync(join(__dirname, '../js/building-details.
   imports: { './building-family.js': family, './building-collision.js': collision, './terrain.js': { groundHeight: () => 0 }, './building-foundations.js': foundations, './shop-names.js': shopNames }
 });
 const { assignShopNames } = loadModule(readFileSync(join(__dirname, '../js/shop-assignment.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './building-details.js': details, './shop-names.js': shopNames }
+  imports: { './building-collision.js': collision, './building-details.js': details, './shop-names.js': shopNames, './opening-hours.js': { hoursFor: () => null, setSlotHours() {} } }
 });
 
 const ring = (points) => points.map(([x, z]) => ({ x, z }));

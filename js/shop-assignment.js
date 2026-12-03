@@ -1,6 +1,7 @@
 import { polygonContains } from './building-collision.js';
 import { shopsAlong, shopAt } from './building-details.js';
 import { shopsNear, registerShopName, rowToPick } from './shop-names.js';
+import { hoursFor, setSlotHours } from './opening-hours.js';
 
 const MIN_SHOP_WIDTH = 2.4;
 const NEAR_WALL = 3;
@@ -70,6 +71,8 @@ export function assignShopNames(building, neighbours = []) {
     if (row < 0) continue;
     usedSlots.add(j);
     picks.set(slots[j].key, rowToPick(row));
+    const hours = hoursFor(shops[i].name, shops[i].x, shops[i].z);
+    if (hours !== null) setSlotHours(slots[j].key, hours);
   }
   return picks.size ? picks : null;
 }
