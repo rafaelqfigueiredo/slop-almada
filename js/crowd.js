@@ -231,10 +231,21 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const hit = vehicleBoxAt(walker.x, walker.z);
     if (!hit) return;
     const { box, across } = hit;
-    const side = across >= 0 ? 1 : -1;
     const step = (3.2 + (box.urgency || 0)) * dt;
-    walker.x += box.fz * side * step;
-    walker.z -= box.fx * side * step;
+    // Dive out of the near side; against a wall, take the far side; boxed in on both,
+    // scramble backwards along the lane instead of freezing under the car.
+    for (const side of [across >= 0 ? 1 : -1, across >= 0 ? -1 : 1]) {
+      const x = walker.x + box.fz * side * step;
+      const z = walker.z - box.fx * side * step;
+      if (!walkable(x + box.fz * side, z - box.fx * side)) continue;
+      walker.x = x;
+      walker.z = z;
+      return;
+    }
+    const along = (walker.x - box.x) * box.fx + (walker.z - box.z) * box.fz;
+    const sign = along >= 0 ? 1 : -1;
+    walker.x += box.fx * sign * step;
+    walker.z += box.fz * sign * step;
   }
 
   function steer(walker, dt) {

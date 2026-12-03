@@ -201,9 +201,9 @@ async function initApp() {
       drivenCarBox.z = car.position.z;
       drivenCarBox.fx = Math.sin(car.heading);
       drivenCarBox.fz = Math.cos(car.heading);
-      drivenCarBox.hl = car.body.halfLength + 1.4 + speed * 1.5;
-      drivenCarBox.hw = car.body.halfWidth + 0.7;
-      drivenCarBox.urgency = Math.min(4.5, speed * 0.3);
+      drivenCarBox.hl = car.body.halfLength + 1.4 + speed * 1.6;
+      drivenCarBox.hw = car.body.halfWidth + 1.0;
+      drivenCarBox.urgency = Math.min(8, speed * 0.5);
       return drivenCarBox;
     }
   });
@@ -604,6 +604,9 @@ async function initApp() {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
+
+  // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
+  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES };
 
   renderControlHints();
   selectCamera('chase', true);

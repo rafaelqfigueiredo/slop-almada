@@ -118,7 +118,7 @@ function createPlayerCar(scene) {
 
   const headlights = [];
   for (const side of [-1, 1]) {
-    const spot = new THREE.SpotLight(0xfff8ec, 0, 36, 0.14, 0.85, 2);
+    const spot = new THREE.SpotLight(0xfff8ec, 0, 42, 0.2, 0.85, 2);
     spot.position.set(side * 0.55, 0.72, 1.9);
     spot.target.position.set(side * (0.55 + 0.05), 0.72 - 10 * Math.tan(0.145), 1.9 + 10);
     chassisPivot.add(spot, spot.target);
@@ -162,8 +162,8 @@ function createPlayerCar(scene) {
     heaveY: 0,
     heaveVel: 0,
     cameraTargetOffset: new THREE.Vector3(0, 0.95, 0),
-    chaseDistance: 5.6,
-    chaseHeight: 2.1,
+    chaseDistance: 7.4,
+    chaseHeight: 2.6,
     eyeHeight: 1.15,
     speedFov: 0.48,
     speedFovMax: 21

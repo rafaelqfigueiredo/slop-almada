@@ -539,7 +539,7 @@ class PlayerController {
     // Low beams fade in with the city's interior glow (dusk and night), as the traffic lamps do.
     const glow = cityUniforms?.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0;
     const beam = Math.max(0, Math.min(1.28, (glow - 0.6) * 1.45));
-    for (const spot of car.headlights) spot.intensity = 700 * beam;
+    for (const spot of car.headlights) spot.intensity = 920 * beam;
   }
 
   layShadowOnGround() {
