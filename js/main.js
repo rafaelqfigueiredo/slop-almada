@@ -785,7 +785,16 @@ async function initApp() {
   }
   let storage = null;
   try { storage = window.localStorage; } catch { /* storage blocked: scores last for the visit */ }
-  const driveGames = createDriveGames({ places: PLACES, snap: snapToLane, storage });
+  // Taxi fares run between the popular places and the schools, hospitals and clinics OpenStreetMap
+  // names (each name once).
+  const taxiPlaces = [...PLACES];
+  const placeNames = new Set(PLACES.map((p) => p.name));
+  for (const [x, z, name] of CITY.institutions) {
+    if (placeNames.has(name)) continue;
+    placeNames.add(name);
+    taxiPlaces.push({ name, x, z });
+  }
+  const driveGames = createDriveGames({ places: taxiPlaces, snap: snapToLane, storage });
 
   // The street under the player: its OpenStreetMap name and, while driving, its speed limit.
   const streetChip = document.getElementById('street-chip');

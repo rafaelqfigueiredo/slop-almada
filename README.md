@@ -33,7 +33,7 @@ Then open http://localhost:8000.
 
 ## Popular places and shop names
 
-Floating name markers hang over the well-known places in the world, the best-ranked in gold and visible from further away.
+The well-known places are the destinations of the taxi jobs and time trials and the labels of the map.
 `js/places-geodata.js` ranks them by the number of Wikipedia languages that have an article on them (Wikidata sitelinks).
 They are OpenStreetMap features with a `wikidata` or `wikipedia` tag (attractions, museums, viewpoints, historic sites, churches, markets, ferry terminals, parks), plus a hand-picked list of Almada landmarks in `tools/build-places.mjs`.
 The sitelink counts are fetched once at bake time from the Wikidata API and committed, the game never calls it.
@@ -41,6 +41,24 @@ The sitelink counts are fetched once at bake time from the Wikidata API and comm
 The shop signs and awnings carry the real names of the OpenStreetMap shops, cafes, restaurants and services in `js/shop-geodata.js`.
 Each name goes to the nearest storefront of the building it lies in (`js/shop-assignment.js`), long names are shortened or wrapped to fit (`js/name-fit.js`), and storefronts without a real name keep a generic sign.
 A building with a real shop or service in it always has storefronts, and the sign atlases hold 2048 names, so nearly every named shop shows on its building.
+Storefronts without a real name have a blank sign: no name is ever made up.
+Shops with OpenStreetMap opening hours (`js/opening-hours.js`, read for today's weekday) are lit with their gate up while they are open by the game's clock, and pull the gate down while closed; the others close at their own moment of the evening.
+
+## Real streets and addresses
+
+`tools/build-city-data.mjs` writes `js/city-geodata.js`, the finer OpenStreetMap facts, and the game puts each where it is mapped:
+
+- Street names, one-way directions, speed limits and cobbled surfaces are matched onto the street ways (`js/street-attributes.js`).
+  The street you are on shows at the top left, with its speed limit while driving; traffic follows the real one-ways (other streets are two-way, as OSM means them), one-way streets have no centre line, and roads paved in setts are grey granite cobbles.
+- Street-name plaques (white tile, blue capitals) stand on the corner walls at both ends of every named street, door numbers on the wall each address faces, and name plates on the named buildings, schools, hospitals and clinics (`js/city-signs.js`).
+- Zebra crossings are painted at the mapped crossings (`js/road-paint.js`), and the mapped traffic signals run a cycle per junction that the traffic stops for (`js/traffic-signals.js`).
+- Bus stops stand at their kerb with a shelter where the pavement allows and their real name on the pole and the shelter (`js/bus-stops.js`); yellow buses in the traffic pull in at the stops on their lane and wait.
+  The buses do not follow the real route numbers.
+- Ferries sail the Cacilhas – Cais do Sodré route as far as the world reaches, and berth at Cacilhas (`js/ferries.js`).
+- Ecopontos stand at the mapped recycling points, esplanadas (tables, chairs and parasols) outside the cafes and bars marked with outdoor seating, and the car parks have their bays painted and mostly taken (`js/street-props.js`, `js/city-features.js`).
+- Sports pitches with their lines and goals or hoops, playgrounds, artworks, statues and memorials, and drinking fountains stand at their spots (`js/city-features.js`); the shapes are generic, not likenesses.
+- Buildings with a mapped storey count get exactly that many storeys over their measured height (`js/building-levels.js`).
+- Taxi jobs also run to and from the named schools, hospitals and clinics.
 
 ## Landmarks
 
@@ -73,7 +91,7 @@ Every popular place is moved onto the nearest traffic lane, and places no lane r
 
 Moving cars you crash into stop and honk.
 People hit by the car are thrown as ragdolls, lie still a moment and get back up (`js/crowd.js`); walkers who see the car coming try to dive out of the way.
-Litter bins, ecopontos and waste containers (`js/street-props.js`) go tumbling when hit.
+Litter bins, ecopontos, benches and esplanada tables (`js/street-props.js`) go tumbling when hit.
 Trees stop a slow car and fall over when hit at more than about 30 km/h.
 The best drift, the best time on each route and the taxi earnings are kept in the browser's local storage.
 
@@ -97,8 +115,8 @@ Roads 5.5 to 16 m wide have raised calcada pavements on both sides, behind a gra
 Where a building stands a little back from the pavement (up to 6.5 m from the kerb), the pavement runs on to its facade.
 Walkers keep to the pavements and never walk along the tram tracks, and no bins stand on them.
 The kerb height is part of `groundHeight`, so walkers, cars and props stand on the pavement, and a car hops up a kerb instead of stopping against it.
-Two-way roads have a dashed white centre line, solid near junctions, and every junction has zebra crossings (passadeiras) set back on each road (`js/road-paint.js`).
-Litter bins (papeleiras) stand along the kerbs and pedestrian streets, and on wider pavements ecopontos (blue, yellow and green recycling bells and a red pilhao for batteries) stand with two waste containers.
+Two-way roads have a dashed white centre line, solid near junctions, broken for the zebra crossings (passadeiras) painted where OpenStreetMap maps them (`js/road-paint.js`).
+Litter bins (papeleiras) stand along the kerbs and pedestrian streets, and ecopontos (blue, yellow and green recycling bells and a red pilhao for batteries) at the recycling points OpenStreetMap maps.
 
 The street ribbons, the paved areas and the stairs come from `js/street-geodata.js`.
 Streets that are `highway=pedestrian` are laid in plain calcada portuguesa (small limestone setts), and ordinary roads keep asphalt.
@@ -129,10 +147,10 @@ The full-screen map draws the line, the stops with their names, and the trams as
 ## Cars
 
 Cars drive on the real streets, on the right, and park along the kerbs.
-`js/traffic-lanes.js` reads the street class off the OSM width (12 motorway, 9 primary, 8 secondary, 7 tertiary, 6 residential, 5 living street) and builds a directed lane graph: wide streets are two-way, old-town widths one-way, every lane keeps clear of the tram corridor, and the class sets the speed, from 50 km/h on the bridge approach down to walking pace in the lanes of Almada Velha.
-`js/traffic.js` drives a small pool of cars near the camera over that graph: they ease through every corner on a short curve, keep a gap to the car ahead, cross a junction one at a time, and brake for the player, the crowd and the tram.
-`js/parking.js` plans deterministic parallel-parking spots where the width allows them, away from junctions, trees, buildings and the tram, and `js/parked-cars.js` plants about 1100 parked cars as static instanced meshes with the buildings' own colliders, so nobody walks through them.
-The bodies (`js/car-model.js`) are a hatchback, a sedan and a small van in the tram's box-built style, painted per instance from an everyday Portuguese palette; headlights and taillights come on with the night on the cars being driven.
+`js/traffic-lanes.js` reads the street class off the OSM width (12 motorway, 9 primary, 8 secondary, 7 tertiary, 6 residential, 5 living street) and builds a directed lane graph: streets OpenStreetMap tags one-way get one lane that way and the rest are two-way, every lane keeps clear of the tram corridor, and the class sets the speed, from 50 km/h on the bridge approach down to walking pace in the lanes of Almada Velha.
+`js/traffic.js` drives a small pool of cars near the camera over that graph: they ease through every corner on a short curve, keep a gap to the car ahead, cross a junction one at a time, brake for the player, the crowd and the tram, and stop at red lights.
+`js/parking.js` plans deterministic parallel-parking spots where the width allows them, away from junctions, trees, buildings and the tram, and `js/parked-cars.js` plants those and the cars in the mapped car parks, about 3300 parked cars, as static instanced meshes with the buildings' own colliders, so nobody walks through them.
+The bodies (`js/car-model.js`) are a hatchback, a sedan, a small van and a city bus in the tram's box-built style, painted per instance from an everyday Portuguese palette; headlights and taillights come on with the night on the cars being driven.
 
 ## Regenerating the data
 
@@ -148,9 +166,11 @@ node tools/build-places.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,
 node tools/build-shops.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-osm-tram.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-amenities.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-city-data.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 ```
 
 `tools/build-amenities.mjs` writes `js/amenity-geodata.js`: the green areas, fountains and benches, and the landmark outlines (the bridge query reaches north over the river).
+`tools/build-city-data.mjs` writes `js/city-geodata.js`: addresses, street names, one-ways, speed limits, cobbled streets, bus stops, the ferry route, traffic signals, crossings, opening hours, outdoor seating, storey counts, named buildings and institutions, recycling points, car parks, artworks and memorials, pitches, playgrounds and drinking fountains (its query reaches north over the river for the ferry).
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
 With `--surface <dir>` it also reads the LiDAR surface tiles (`MDS-2m-<XXX><YYY>-07-2024_v01.tif`, collection "MDS-2m", same portal, grid and cache directory as the terrain tiles below): each building then gets its measured roof height (the eroded 75th percentile of the surface over its footprint, above the lowest ground under its outline, vegetation masked), an explicit OSM `height` tag within 3 m of the measurement is kept, and buildings the flight missed keep their OSM height.
