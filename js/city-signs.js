@@ -364,7 +364,7 @@ function facadeSpots(buildings, streets, points) {
       streetNear(w.ax + w.tx * s + w.nx * 7, w.az + w.tz * s + w.nz * 7, 6));
     if (!hit) continue;
     const w = hit.wall;
-    spots.push({ x: w.ax + w.tx * hit.s, z: w.az + w.tz * hit.s, tx: w.tx, tz: w.tz, nx: w.nx, nz: w.nz, of: entry });
+    spots.push({ x: w.ax + w.tx * hit.s, z: w.az + w.tz * hit.s, tx: w.tx, tz: w.tz, nx: w.nx, nz: w.nz, of: entry, building: w.building, ring: w.ring, s: hit.s, wallLength: w.length });
   }
   return spots;
 }

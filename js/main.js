@@ -399,7 +399,8 @@ async function initApp() {
   const cityLife = createCityLife(scene, {
     churches: PLACES.filter((p) => p.kind === 'church'), parks: PLACES.filter((p) => p.kind === 'park'),
     isWater, isWalkable, groundHeight, bounds: WORLD_BOUNDS, audio: audioSystem, waterLevel: WATER_LEVEL,
-    laundrySpots: facadeSpots(REAL_BUILDINGS, STREETS, velhaPoints)
+    // House fronts all over town (each building's centre and corners find their street-facing walls), more in Almada Velha.
+    laundrySpots: facadeSpots(REAL_BUILDINGS, STREETS, [...velhaPoints, ...REAL_BUILDINGS.flatMap((b) => [[b.cx, b.cz], [b.minX + 1, b.minZ + 1], [b.maxX - 1, b.maxZ - 1]])])
   });
   // Boarding and getting off: buses at their stops, trams at the platforms, the ferry at Cacilhas.
   const onBusStop = (stopId, bus) => {

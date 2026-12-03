@@ -12,7 +12,8 @@ const GULLS = 28;
 const SAILBOATS = 6;
 const CATS = 12;
 const DOGS = 8;
-const LAUNDRY_LINES = 70;
+const LAUNDRY_LINES = 900;
+const LAUNDRY_RANGE = 160; // Washing beyond this hangs still.
 const ALMADA_VELHA = { x: -300, z: -30, r: 260 };
 const CACILHAS = { x: 540, z: -430 };
 
@@ -153,15 +154,44 @@ function createCityLife(scene, { churches = [], parks = [], isWater, isWalkable,
   // Laundry: a line out from a window, a few pieces of washing pegged on it, moving in the breeze.
   const clothColours = [0xffffff, 0xf2efe6, 0x7aa6d8, 0xd84a4a, 0xf0c94a, 0x5aa36a, 0xe58bb2, 0x3b4a6b];
   const laundry = [];
-  const picks = laundrySpots.slice().sort(() => Math.random() - 0.5).slice(0, LAUNDRY_LINES);
-  for (const spot of picks) {
-    const floor = 1 + Math.floor(Math.random() * 3);
-    const y = groundHeight(spot.x, spot.z) + floor * 3 + 1.6;
+  // Lines hang on real house fronts, below a window of an upper floor and well under the roof: the height comes from
+  // the building (its lowest ground and its height), never from the pavement. Commonest in Almada Velha.
+  const picks = [];
+  const taken = new Set();
+  const baseOf = new Map();
+  const baseUnder = (ring) => {
+    if (!baseOf.has(ring)) baseOf.set(ring, Math.min(...ring.map((p) => groundHeight(p.x, p.z))));
+    return baseOf.get(ring);
+  };
+  for (const spot of laundrySpots.slice().sort(() => Math.random() - 0.5)) {
+    if (picks.length >= LAUNDRY_LINES || !spot.building || !spot.ring) continue;
+    const velha = Math.hypot(spot.x - ALMADA_VELHA.x, spot.z - ALMADA_VELHA.z) < ALMADA_VELHA.r;
+    if (Math.random() > (velha ? 0.8 : 0.4)) continue;
+    const key = `${Math.round(spot.x / 6)},${Math.round(spot.z / 6)}`;
+    if (taken.has(key)) continue;
     const pieces = 3 + Math.floor(Math.random() * 4);
+    const length = pieces * 0.5 + 0.3;
+    // The whole line must sit along this one wall.
+    if (spot.s < length / 2 + 0.3 || spot.s > spot.wallLength - length / 2 - 0.3) continue;
+    const height = spot.building.height;
+    const storey = spot.building.levels ? height / spot.building.levels : 3;
+    const floors = Math.floor(height / storey);
+    if (height < 5.5 || floors < 2 || storey < 2.4) continue;
+    const base = baseUnder(spot.ring);
+    const street = groundHeight(spot.x + spot.nx * 1.5, spot.z + spot.nz * 1.5);
+    const options = [];
+    for (let f = 1; f < floors; f++) {
+      const y = base + f * storey + 0.9;
+      if (y > street + 2.7 && y < base + height - 1.2) options.push(y);
+    }
+    if (!options.length) continue;
+    taken.add(key);
+    const y = options[Math.floor(Math.random() * Math.min(options.length, 4))];
+    picks.push({ ...spot, y, length });
     for (let k = 0; k < pieces; k++) {
-      const off = (k - (pieces - 1) / 2) * 0.55;
-      laundry.push({ x: spot.x + spot.nx * 0.55 + spot.tx * off, z: spot.z + spot.nz * 0.55 + spot.tz * off, y, yaw: Math.atan2(spot.tx, spot.tz),
-        w: 0.3 + Math.random() * 0.25, h: 0.35 + Math.random() * 0.4, colour: clothColours[Math.floor(Math.random() * clothColours.length)], phase: Math.random() * 6 });
+      const off = (k - (pieces - 1) / 2) * 0.5;
+      laundry.push({ x: spot.x + spot.nx * 0.5 + spot.tx * off, z: spot.z + spot.nz * 0.5 + spot.tz * off, y: y - 0.02, yaw: Math.atan2(spot.tx, spot.tz),
+        w: 0.28 + Math.random() * 0.17, h: 0.32 + Math.random() * 0.4, colour: clothColours[Math.floor(Math.random() * clothColours.length)], phase: Math.random() * 6 });
     }
   }
   const clothMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0), new THREE.MeshStandardNodeMaterial({ roughness: 0.9, side: THREE.DoubleSide }), Math.max(1, laundry.length));
@@ -172,8 +202,13 @@ function createCityLife(scene, { churches = [], parks = [], isWater, isWalkable,
   group.add(clothMesh);
   const lineGeometry = [];
   for (const spot of picks) {
-    const y = laundry.find((p) => Math.hypot(p.x - spot.x - spot.nx * 0.55, p.z - spot.z - spot.nz * 0.55) < 2.5)?.y ?? 0;
-    lineGeometry.push(box(0.015, 0.015, 2.6, 0, 0, 0, 0xdddddd).rotateY(Math.atan2(spot.tx, spot.tz)).translate(spot.x + spot.nx * 0.55, y, spot.z + spot.nz * 0.55));
+    const along = Math.atan2(spot.tx, spot.tz), out = Math.atan2(spot.nx, spot.nz);
+    // The line, and the two iron arms that hold it out from the wall.
+    lineGeometry.push(box(0.018, 0.018, spot.length, 0, 0, 0, 0xd8d8d8).rotateY(along).translate(spot.x + spot.nx * 0.5, spot.y, spot.z + spot.nz * 0.5));
+    for (const end of [-1, 1]) {
+      const ex = spot.x + spot.tx * end * spot.length / 2, ez = spot.z + spot.tz * end * spot.length / 2;
+      lineGeometry.push(box(0.035, 0.035, 0.56, 0, 0, 0, 0x3a3a3a).rotateY(out).translate(ex + spot.nx * 0.27, spot.y, ez + spot.nz * 0.27));
+    }
   }
   if (lineGeometry.length) group.add(new THREE.Mesh(mergeGeometries(lineGeometry), material));
 
@@ -269,6 +304,8 @@ function createCityLife(scene, { churches = [], parks = [], isWater, isWalkable,
 
     // Laundry, swinging in the wind.
     laundry.forEach((piece, i) => {
+      if (piece.placed && (Math.abs(piece.x - listener.x) > LAUNDRY_RANGE || Math.abs(piece.z - listener.z) > LAUNDRY_RANGE)) return;
+      piece.placed = true;
       const swing = Math.sin(time * (1.5 + wind * 2) + piece.phase) * (0.1 + wind * 0.5);
       dummy.position.set(piece.x, piece.y, piece.z);
       dummy.rotation.set(swing, piece.yaw + Math.PI / 2, 0, 'YXZ');

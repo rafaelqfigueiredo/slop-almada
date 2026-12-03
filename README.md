@@ -180,7 +180,7 @@ The day has a rhythm:
 
 - gulls over the river by Cacilhas;
 - sailboats and a cargo ship on the Tagus;
-- laundry drying on the house fronts of Almada Velha, swinging in the wind;
+- laundry drying on house fronts all over town (most in Almada Velha), on lines held out from the wall below an upper-floor window, swinging in the wind;
 - cats in Almada Velha's streets, and dogs (and barking) in the mapped parks.
 
 Sounds are synthesised in `js/audio-events.js`: the bells, gulls, the ferry's horn as it leaves, bus doors, sirens, café chatter and children playing.
