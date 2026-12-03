@@ -26,7 +26,11 @@ function buildStreetTrees(scene, colliders) {
   group.add(treeField.group);
   scene.add(group);
   console.info(`[trees] ${treeField.stats.trees} trees`);
-  return { group, update: (camera) => treeField.update(camera.position) };
+  return {
+    group,
+    update: (camera, dt = 0) => { treeField.update(camera.position); treeField.animateFalls(dt); },
+    trunks: treeField.trunks, fell: treeField.fell, isFallen: treeField.isFallen
+  };
 }
 
 export { buildStreetTrees };

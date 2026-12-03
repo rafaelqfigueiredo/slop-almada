@@ -36,8 +36,10 @@ import { buildParkedCars } from './parked-cars.js';
 import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
 import { createDriveGames } from './drive-games.js';
+import { planStreetProps, createStreetProps } from './street-props.js';
+import { createClearanceField } from './pigeon-placement.js';
 import { SHOPS } from './shop-geodata.js';
-import { groundHeight, isWater, isWalkable } from './terrain.js';
+import { groundHeight, isWater, isWalkable, SIDEWALKS } from './terrain.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -221,6 +223,30 @@ async function initApp() {
     }
   });
   traffic.setCrowd(crowd);
+
+  // Bins, ecopontos and waste containers along the pavements, knocked flying by the car; trees
+  // stop it, or fall when hit hard (street-props.js).
+  const propClearance = createClearanceField(cityBlocks.colliders);
+  const streetProps = createStreetProps(scene, {
+    plan: planStreetProps({
+      roads: SIDEWALKS.roads,
+      pedestrianStreets: STREETS.filter((s) => s.pedestrian && !s.steps),
+      ok: (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && propClearance.clearance(x, z) >= r + 0.2
+    }),
+    groundHeight,
+    trees,
+    walls: {
+      colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
+      contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
+    },
+    onHit: (kind, speed, x, y, z) => {
+      const heavy = kind === 'tree' || kind === 'trunk';
+      audioSystem.emit('crash', { x, y, z, seed: x * 1.3 + z, id: kind + Math.round(x) }, {
+        range: heavy ? 70 : 45, intensity: Math.min(heavy ? 1 : 0.6, 0.15 + speed * 0.04), severity: heavy ? Math.min(1, speed / 12) : 0.25
+      });
+      if (kind === 'trunk' && speed > 2) driveGames.crash(speed);
+    }
+  });
 
   controllerManager.setDriving({
     parkedCars,
@@ -851,7 +877,7 @@ async function initApp() {
   }
 
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon };
+  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
 
   renderControlHints();
   selectCamera('chase', true);
@@ -968,12 +994,14 @@ async function initApp() {
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
     controllerManager.update(dt);
+    if (controllerManager.mode === 'drive') streetProps.collideCar(controllerManager.car, dt);
+    streetProps.update(dt);
     if (warmedUp) updateDriveGames(dt);
     refreshControlHints();
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
-    trees.update(cameraSystem.camera);
+    trees.update(cameraSystem.camera, dt);
     pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getActiveEntity());
     crowd.update(dt, elapsed, cameraSystem.camera, controllerManager.getActiveEntity(), lightingSystem.activePresetId);
     lightingSystem.update(cameraSystem.currentPos, dt);

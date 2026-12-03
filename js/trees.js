@@ -1212,12 +1212,68 @@ function createTreeField(_scene, sites, colliders = []) {
     object.matrixWorldAutoUpdate = false;
   });
 
+  // Felled trees: hit hard by a car, a tree tips over about its base, away from the blow, and
+  // comes to rest leaning on the ground. Each frame's fall rewrites its instance matrix.
+  const cellOf = new Array(N);
+  for (const cell of cellList) for (let k = 0; k < cell.trees.length; k++) cellOf[cell.trees[k]] = cell;
+  const scaleOf = new Float32Array(N);
+  for (let i = 0; i < N; i++) scaleOf[i] = Math.hypot(mats[i * 16 + 4], mats[i * 16 + 5], mats[i * 16 + 6]);
+  const standing = mats.slice(0, N * 16);
+  const falling = [];
+  const fallen = new Uint8Array(N);
+  const _fall = new THREE.Matrix4();
+  const _stand = new THREE.Matrix4();
+  const _axis = new V3();
+  const _base = new THREE.Matrix4();
+  const _baseInv = new THREE.Matrix4();
+
+  function fell(i, dirX, dirZ, speed = 10) {
+    if (i < 0 || i >= N || fallen[i]) return false;
+    fallen[i] = 1;
+    const length = Math.hypot(dirX, dirZ) || 1;
+    falling.push({ i, dx: dirX / length, dz: dirZ / length, angle: 0.06, rate: 0.2 + speed * 0.04, rest: 1.25 + (hashPos(i, 2.2, 7.7) - 0.5) * 0.2 });
+    return true;
+  }
+
+  function animateFalls(dt) {
+    if (!falling.length) return;
+    for (let f = falling.length - 1; f >= 0; f--) {
+      const fall = falling[f];
+      const i = fall.i;
+      // A toppling pole: the further it leans, the faster gravity swings it down (rad/s²).
+      fall.rate += (2.6 / Math.max(0.6, scaleOf[i])) * Math.sin(fall.angle) * dt;
+      fall.angle += fall.rate * dt;
+      if (fall.angle >= fall.rest) {
+        fall.angle = fall.rest;
+        falling.splice(f, 1);
+      }
+      _stand.fromArray(standing, i * 16);
+      const bx = standing[i * 16 + 12], by = standing[i * 16 + 13], bz = standing[i * 16 + 14];
+      _axis.set(fall.dz, 0, -fall.dx);
+      _base.makeTranslation(bx, by, bz);
+      _baseInv.makeTranslation(-bx, -by, -bz);
+      _fall.makeRotationAxis(_axis, fall.angle);
+      _fall.premultiply(_base).multiply(_baseInv).multiply(_stand);
+      _fall.toArray(mats, i * 16);
+      // Its level of detail is chosen by distance; keep it drawn at the near level while it falls.
+      if (lod[i] === 255) lod[i] = 0;
+      const cell = cellOf[i];
+      cell.uniformLod = -1;
+      dirtyCells.add(cell);
+    }
+    rebuild();
+  }
+
+  // Trunks for collisions: x, z and radius per tree (index = the tree's index for fell()).
+  const trunks = [];
+  for (let i = 0; i < N; i++) trunks.push({ i, x: px[i], z: pz[i], r: Math.max(0.18, 0.3 * scaleOf[i]) });
+
   const stats = {
     trees: N,
     triangles: geos.map((v) => v.map((l) => l.map((g) => g && g.userData.triangles))),
     cards: geos.map((v) => v.map((l) => l.map((g) => g && g.userData.cards)))
   };
-  return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
+  return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites, trunks, fell, animateFalls, isFallen: (i) => fallen[i] === 1 };
 }
 
 export { createTreeField, createLeafAtlas, buildTreeGeometries, SPECIES as TREE_SPECIES };

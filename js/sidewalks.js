@@ -78,7 +78,20 @@ function createSidewalkIndex(streets, { pavedAreas = [] } = {}) {
     return band && !inSquare(x, z) ? KERB_HEIGHT : 0;
   }
 
-  return { lift, roads };
+  // On a carriageway (any road, alleys included)?
+  function onRoad(x, z, margin = 0) {
+    const list = cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (!list) return false;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.lengthSq));
+      const ox = x - s.ax - s.dx * t, oz = z - s.az - s.dz * t;
+      if (ox * ox + oz * oz < (s.half + margin) * (s.half + margin)) return true;
+    }
+    return false;
+  }
+
+  return { lift, onRoad, roads };
 }
 
 export { createSidewalkIndex, pavementWidth, KERB_HEIGHT };
