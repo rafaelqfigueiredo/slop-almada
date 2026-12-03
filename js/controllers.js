@@ -7,12 +7,13 @@ import { groundHeight, isWalkable, isDrivable, isWater } from './terrain.js';
 import { createPlayerCar, dressPlayerCar, updatePlayerCar } from './player-car.js';
 
 // The player on foot and behind the wheel: keyboard, touch and gamepad input, walking,
-// jumping, entering and driving any parked car, and collision with the buildings.
+// jumping, entering and driving any parked or moving car, and collision with the buildings.
 
 const PLAYER_RADIUS = 0.48;
 const PLAYER_HEIGHT = 1.9;
 const CAR_HEIGHT = 1.5;
 const ENTER_RANGE = 3.6;
+const TRAFFIC_ENTER_RANGE = 1.8; // From the car's outline, about the centre range for a parked car.
 const walkingGround = (_owner, x, z) => groundHeight(x, z);
 
 const circleBody = { car: false, radius: 0 };
@@ -52,7 +53,8 @@ class PlayerController {
     this.car = createPlayerCar(scene);
     this.driving = null;
     this.activeSpot = null;
-    this.nearSpot = null;
+    this.activeTraffic = null; // the look of a car taken from traffic, handed back on the way out
+    this.nearSpot = null; // the car in reach on foot: a parked spot or { traffic: car }
     this._enterHeld = false;
     this._crashCooldown = 0;
     this._carEnv = {
@@ -70,8 +72,8 @@ class PlayerController {
 
   // Wires the world the car interacts with (main.js): the parked-car fleet it borrows from and
   // the feedback hooks for sound, toasts and the HUD.
-  setDriving({ parkedCars, onEvent, onModeChange }) {
-    this.driving = { parkedCars, onEvent, onModeChange };
+  setDriving({ parkedCars, traffic = null, onEvent, onModeChange }) {
+    this.driving = { parkedCars, traffic, onEvent, onModeChange };
   }
 
   bindKeyboard() {
@@ -330,14 +332,31 @@ class PlayerController {
   }
 
   enterCar(spot) {
+    if (spot.traffic) return this.enterTrafficCar(spot.traffic);
     const taken = this.driving.parkedCars.takeSpot(spot);
     if (!taken) return false;
     this.activeSpot = spot;
+    this.startDriving(spot.body, spot.colorHex, spot.x, spot.z, spot.heading, 0);
+    return true;
+  }
+
+  // Takes a car out of traffic, moving or not: the player's car carries on with its motion.
+  enterTrafficCar(trafficCar) {
+    const taken = this.driving.traffic?.takeCar(trafficCar);
+    if (!taken) return false;
+    this.activeTraffic = { body: taken.body, colorHex: taken.colorHex };
+    this.startDriving(taken.body, taken.colorHex, taken.x, taken.z, taken.heading, taken.speed);
+    return true;
+  }
+
+  startDriving(bodyIndex, colorHex, x, z, heading, speed) {
     const car = this.car;
-    dressPlayerCar(car, spot.body, spot.colorHex);
-    car.position.set(spot.x, groundHeight(spot.x, spot.z), spot.z);
-    car.heading = spot.heading;
-    car.speed = car.vx = car.vz = car.angularVel = car.steerAngle = car.verticalVel = 0;
+    dressPlayerCar(car, bodyIndex, colorHex);
+    car.position.set(x, groundHeight(x, z), z);
+    car.heading = heading;
+    car.cameraHeading = heading;
+    car.speed = speed;
+    car.vx = car.vz = car.angularVel = car.steerAngle = car.steerInput = car.verticalVel = 0;
     car.pitchVel = car.rollVel = car.heaveY = car.heaveVel = 0;
     car.basePitch = car.baseRoll = 0;
     car.chassisPivot.rotation.x = car.chassisPivot.rotation.z = 0;
@@ -345,8 +364,8 @@ class PlayerController {
     car.grounded = true;
     car.sinkTimer = 0;
     car.airTime = 0;
-    car.lastDryX = spot.x;
-    car.lastDryZ = spot.z;
+    car.lastDryX = x;
+    car.lastDryZ = z;
     car.mesh.visible = true;
     this.poseCar();
 
@@ -359,18 +378,20 @@ class PlayerController {
     this.mode = 'drive';
     this.nearSpot = null;
     this.driving.onModeChange?.('drive');
-    return true;
   }
 
-  // Steps out beside the car and leaves it resting where it stands, back in the parked fleet.
+  // Steps out beside the car and leaves it resting where it stands: back in the parked fleet, or
+  // standing in traffic's pool when it was taken from traffic.
   exitCar() {
     const car = this.car;
     if (!car.grounded || car.sinkTimer > 0) return false;
     const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
     const side = car.body.halfWidth + 0.85;
     const ends = car.body.halfLength + 1.1;
-    this.driving.parkedCars.releaseSpot(this.activeSpot, car.position.x, car.position.z, car.heading);
-    this._colliderCells = null;
+    if (this.activeSpot) {
+      this.driving.parkedCars.releaseSpot(this.activeSpot, car.position.x, car.position.z, car.heading);
+      this._colliderCells = null;
+    }
     const candidates = [
       [car.position.x - cos * side, car.position.z + sin * side],
       [car.position.x + cos * side, car.position.z - sin * side],
@@ -379,12 +400,15 @@ class PlayerController {
     ];
     const clear = candidates.find(([x, z]) => this.isClear(x, z));
     if (!clear) {
-      this.driving.parkedCars.takeSpot(this.activeSpot);
-      this._colliderCells = null;
+      if (this.activeSpot) {
+        this.driving.parkedCars.takeSpot(this.activeSpot);
+        this._colliderCells = null;
+      }
       this.driving.onEvent?.('blocked-exit', 0, car);
       return false;
     }
     this.activeSpot = null;
+    this.leaveTrafficCar(car.position.x, car.position.z);
     car.mesh.visible = false;
 
     const p = this.player;
@@ -415,10 +439,17 @@ class PlayerController {
       this._colliderCells = null;
       this.activeSpot = null;
     }
+    this.leaveTrafficCar(car.lastDryX, car.lastDryZ);
     car.mesh.visible = false;
     this.player.mesh.visible = true;
     this.mode = 'walk';
     this.driving?.onModeChange?.('walk');
+  }
+
+  leaveTrafficCar(x, z) {
+    if (!this.activeTraffic) return;
+    this.driving.traffic?.leaveCar({ ...this.activeTraffic, x, z, heading: this.car.heading });
+    this.activeTraffic = null;
   }
 
   // Oriented-box push out of the static world, ported from the upstream taxi: bounce off walls,
@@ -586,10 +617,19 @@ class PlayerController {
     p.mesh.rotation.y = p.heading;
     this.poseCharacter(dt);
 
-    this.nearSpot = this.driving
-      ? this.driving.parkedCars.nearestSpot(p.position.x, p.position.z, ENTER_RANGE)
-      : null;
+    this.nearSpot = this.driving ? this.nearestCar(p.position.x, p.position.z) : null;
     if (enterEdge && this.nearSpot) this.enterCar(this.nearSpot);
+  }
+
+  // The parked spot (measured to its centre) or traffic car (measured to its outline) in reach.
+  nearestCar(x, z) {
+    const spot = this.driving.parkedCars.nearestSpot(x, z, ENTER_RANGE);
+    const moving = this.driving.traffic?.nearestCar(x, z, TRAFFIC_ENTER_RANGE);
+    if (!moving) return spot;
+    if (spot && Math.hypot(spot.x - x, spot.z - z) < Math.hypot(moving.x - x, moving.z - z)) return spot;
+    const near = this._nearTraffic ??= { traffic: null };
+    near.traffic = moving;
+    return near;
   }
 
   updatePlayer(dt) {

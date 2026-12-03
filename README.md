@@ -17,6 +17,9 @@ Then open http://localhost:8000.
 ## Controls
 
 - Keyboard: W and S walk, A and D turn, Space jumps, drag to orbit the camera.
+- Driving: walk up to any car, parked or moving in traffic, and press F (or the Drive button, or gamepad X) to take it.
+  W accelerates, S brakes and then reverses, A and D steer, Space is the handbrake, and F gets out.
+  A car taken from traffic stays where you leave it until you move far away.
 - Touch: on-screen stick and jump button.
 - Gamepad: left stick walks, button A jumps, button Y cycles the camera.
 - Keys 1 to 3 or V change camera, N toggles sound, H hides the HUD.

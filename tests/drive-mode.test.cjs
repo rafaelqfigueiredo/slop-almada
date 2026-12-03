@@ -19,7 +19,7 @@ function vec3(x = 0, y = 0, z = 0) {
   };
 }
 
-function harness({ walkable = () => true } = {}) {
+function harness({ walkable = () => true, traffic = null } = {}) {
   const dressed = [];
   const { PlayerController } = loadModule(source, {
     globals: { window: { addEventListener() {} }, document: { addEventListener() {}, hidden: false } },
@@ -93,6 +93,7 @@ function harness({ walkable = () => true } = {}) {
   const events = [];
   controller.setDriving({
     parkedCars: fleet,
+    traffic,
     onEvent: (kind, value) => events.push({ kind, value }),
     onModeChange: (mode) => modeChanges.push(mode)
   });
@@ -186,4 +187,56 @@ test('the drive state feeds the engine audio only while driving', () => {
   assert.equal(state.throttle, 1);
   assert.equal(state.slip, 2.5);
   assert.equal(state.airborne, true);
+});
+
+function trafficStub(car = { x: 9, z: -4, heading: 0.7, speed: 6, body: 0, colorHex: 0x2d5fa8, active: true }) {
+  return {
+    car,
+    left: [],
+    nearestCar(x, z, range) {
+      return this.car.active && Math.hypot(this.car.x - x, this.car.z - z) < range + 2.5 ? this.car : null;
+    },
+    takeCar(c) {
+      if (!c.active) return null;
+      c.active = false;
+      return { body: c.body, colorHex: c.colorHex, x: c.x, z: c.z, heading: c.heading, speed: c.speed };
+    },
+    leaveCar(left) { this.left.push(left); }
+  };
+}
+
+test('a moving traffic car can be taken: the player drives on with its paint and its speed', () => {
+  const traffic = trafficStub();
+  const { controller, fleet, dressed } = harness({ traffic });
+  fleet.spot.taken = true; // no parked car in reach
+  controller.player.position.set(8, 2, -3);
+  controller.nearSpot = controller.nearestCar(8, -3);
+  assert.equal(controller.nearSpot.traffic, traffic.car);
+  assert.equal(controller.enterCar(controller.nearSpot), true);
+  assert.equal(controller.mode, 'drive');
+  assert.equal(traffic.car.active, false, 'the car leaves the traffic pool');
+  assert.deepEqual(dressed, [{ body: 0, colorHex: 0x2d5fa8 }]);
+  assert.equal(controller.car.position.x, 9);
+  assert.equal(controller.car.heading, 0.7);
+  assert.equal(controller.car.speed, 6, 'it keeps rolling rather than stopping dead');
+});
+
+test('getting out of a car taken from traffic leaves it standing in the traffic pool, not the parked fleet', () => {
+  const traffic = trafficStub();
+  const { controller, fleet } = harness({ traffic });
+  controller.enterCar({ traffic: traffic.car });
+  controller.car.position.set(30, 2, 12);
+  controller.car.heading = -0.5;
+  assert.equal(controller.exitCar(), true);
+  assert.equal(fleet.released.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(traffic.left)), [{ body: 0, colorHex: 0x2d5fa8, x: 30, z: 12, heading: -0.5 }]);
+  assert.equal(controller.activeTraffic, null);
+});
+
+test('the closer of a parked car and a traffic car is the one in reach', () => {
+  const traffic = trafficStub({ x: 1, z: 0, heading: 0, speed: 0, body: 1, colorHex: 0xffffff, active: true });
+  const { controller, fleet } = harness({ traffic });
+  assert.equal(controller.nearestCar(0, 0).traffic, traffic.car);
+  traffic.car.x = 20;
+  assert.equal(controller.nearestCar(5, 3), fleet.spot);
 });

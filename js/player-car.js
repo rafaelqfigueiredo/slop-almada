@@ -9,11 +9,16 @@ import { createContactShadowMaterial } from './tsl-materials.js';
 // while grounded. The mesh wears whichever parked car the player took (parked-cars.js).
 
 const CAR_DRIVE = {
-  speed: 38, reverseSpeed: 11, acceleration: 7.5,
-  powerSpeed: 16, // Above ~58 km/h, engine power limits acceleration.
+  // About 86 km/h flat out: quick off the line, but a top speed the narrow, steep streets can hold.
+  speed: 24, reverseSpeed: 8, acceleration: 9,
+  powerSpeed: 13, // Above ~47 km/h, engine power limits acceleration.
   rolling: 0.22, drag: 0.0011, coast: 0.8, brake: 11,
   wheelbase: 2.6, grip: 10.5, cornering: 13, // Wheelbase (m), tire and steering acceleration limits (m/s²).
   gravity: 9.81,
+  gradeScale: 0.65, // Share of the real slope's pull along the heading: hills slow and help, without runaways.
+  stickGravity: 22, // Downforce while the wheels touch: only a real crest at speed launches the car.
+  steerIn: 3.2, steerOut: 9, // Rates (1/s) the steering input eases toward lock and back to centre.
+  tireRecovery: 9, // Rate (1/s) the tyres cancel a sideways slide, within the grip limit.
   airControl: 0.9, // Yaw authority in the air (rad/s² per unit steer), for styling jumps.
   handbrakeGripLoss: 0.78,
   handbrakeBrake: 5.5,
@@ -146,6 +151,8 @@ function createPlayerCar(scene) {
     vz: 0,
     angularVel: 0,
     steerAngle: 0,
+    steerInput: 0,
+    cameraHeading: 0,
     verticalVel: 0,
     groundY: 0,
     grounded: true,
@@ -170,6 +177,24 @@ function createPlayerCar(scene) {
   };
 }
 
+// The chase camera looks between where the car points and where it is going, so a slide or a
+// spin does not swing the view around with the chassis.
+function updateCameraHeading(car, dt) {
+  const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+  const vx = sin * car.speed + car.vx, vz = cos * car.speed + car.vz;
+  let target = car.heading;
+  if (car.speed > 2) {
+    const travel = Math.atan2(vx, vz);
+    target = car.heading + wrapAngle(travel - car.heading) * 0.65;
+  }
+  if (car.cameraHeading === undefined) car.cameraHeading = target;
+  car.cameraHeading += wrapAngle(target - car.cameraHeading) * (1 - Math.exp(-dt * 4));
+}
+
+function wrapAngle(a) {
+  return a - Math.round(a / (Math.PI * 2)) * Math.PI * 2;
+}
+
 // Show the taken parked car's silhouette and colour on the player's mesh.
 function dressPlayerCar(car, bodyIndex, colorHex) {
   car.bodyIndex = bodyIndex;
@@ -192,6 +217,7 @@ function dressPlayerCar(car, bodyIndex, colorHex) {
 //      onEvent(kind, value) - 'crash' | 'land' | 'splash' | 'recovered' feedback hooks.
 function updatePlayerCar(car, keys, dt, env) {
   if (dt <= 0) return;
+  car.steerInput ??= 0;
 
   if (car.sinkTimer > 0) {
     car.sinkTimer -= dt;
@@ -227,7 +253,9 @@ function updatePlayerCar(car, keys, dt, env) {
   const step = dt / steps;
   const steerResponse = 1 - Math.exp(-10 * step);
   const yawResponse = 1 - Math.exp(-5 * step);
-  const tireResponse = 1 - Math.exp(-4 * step);
+  const tireResponse = 1 - Math.exp(-D.tireRecovery * step);
+  // Keys are all-or-nothing: ease toward lock and spring back faster, so a tap is a small correction.
+  const steerTarget = steerInput;
   car.throttle = throttle;
   let slipPeak = 0;
 
@@ -242,7 +270,7 @@ function updatePlayerCar(car, keys, dt, env) {
     if (car.grounded) {
       speed = driveSpeed(forward, throttle, step, D);
       const grade = gradeAlongHeading(env.groundHeight, car.position.x, car.position.z, sin, cos);
-      speed += gradeAcceleration(grade) * step;
+      speed += gradeAcceleration(grade) * D.gradeScale * step;
       if (handbrake) {
         speed = Math.sign(speed) * Math.max(0, Math.abs(speed) - D.handbrakeBrake * handbrake * step);
         if (!throttle && Math.abs(speed) < 0.6) speed = 0;
@@ -260,7 +288,10 @@ function updatePlayerCar(car, keys, dt, env) {
     // Full lock at parking speeds, progressively less steering at road speeds.
     const turn = D.wheelbase * D.cornering;
     const maxSteer = Math.atan(turn / Math.max(speed * speed, turn / Math.tan(0.60)));
-    car.steerAngle += (steerInput * maxSteer - car.steerAngle) * steerResponse;
+    const toward = steerTarget - car.steerInput;
+    const easing = Math.abs(steerTarget) > Math.abs(car.steerInput) && steerTarget * car.steerInput >= 0 ? D.steerIn : D.steerOut;
+    car.steerInput += toward * (1 - Math.exp(-easing * step));
+    car.steerAngle += (car.steerInput * maxSteer - car.steerAngle) * steerResponse;
     if (car.grounded) {
       const yawLimit = steeringGrip / Math.max(2, Math.abs(speed));
       const targetYaw = Math.max(-yawLimit, Math.min(yawLimit, speed * Math.tan(car.steerAngle) / D.wheelbase));
@@ -268,7 +299,7 @@ function updatePlayerCar(car, keys, dt, env) {
       const yawStep = steeringGrip * 0.65 * step;
       car.angularVel += Math.max(-yawStep, Math.min(yawStep, (targetYaw - car.angularVel) * yawResponse));
     } else {
-      car.angularVel += (steerInput * D.airControl - car.angularVel * 0.4) * step;
+      car.angularVel += (car.steerInput * D.airControl - car.angularVel * 0.4) * step;
     }
     car.heading += car.angularVel * step;
 
@@ -314,7 +345,7 @@ function updatePlayerCar(car, keys, dt, env) {
     vert.verticalVel = car.verticalVel;
     vert.groundY = car.groundY;
     vert.grounded = car.grounded;
-    const impact = verticalStep(vert, env.groundHeight(car.position.x, car.position.z), step);
+    const impact = verticalStep(vert, env.groundHeight(car.position.x, car.position.z), step, vert.grounded ? D.stickGravity : D.gravity);
     car.position.y = vert.y;
     car.verticalVel = vert.verticalVel;
     car.groundY = vert.groundY;
@@ -353,6 +384,7 @@ function updatePlayerCar(car, keys, dt, env) {
   car.slip = slipPeak;
   car.airTime = car.grounded ? 0 : car.airTime + dt;
   car.chassisPivot.position.y = car.heaveY;
+  updateCameraHeading(car, dt);
 
   // The body follows the ground under the axles and tracks; in the air the nose eases over.
   let targetPitch, targetRoll;

@@ -211,6 +211,7 @@ async function initApp() {
 
   controllerManager.setDriving({
     parkedCars,
+    traffic,
     onEvent: (kind, value, car) => {
       const at = { x: car.position.x, y: car.position.y + 0.6, z: car.position.z, seed: value * 13.7, id: car };
       if (kind === 'crash') {

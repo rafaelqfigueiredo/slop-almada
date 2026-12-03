@@ -190,7 +190,8 @@ class CameraSystem {
       this.camera.updateProjectionMatrix();
     }
 
-    const totalYaw = entity.heading + this.orbitYawOffset;
+    // A driven car offers a steadier heading for the chase view (cameraHeading, player-car.js).
+    const totalYaw = (this.activePresetId === 'chase' ? entity.cameraHeading ?? entity.heading : entity.heading) + this.orbitYawOffset;
 
     switch (this.activePresetId) {
       case 'chase': {

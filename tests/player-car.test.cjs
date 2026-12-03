@@ -204,3 +204,38 @@ test('a crest at speed gives real air time and a weighty landing', () => {
   assert.ok(env.events.some((e) => e.kind === 'land'), 'with a felt landing');
   assert.ok(car.speed > 10, 'landing is forgiving: most speed survives');
 });
+
+test('a tapped steering key makes a small correction; a held key reaches full lock', () => {
+  const tap = makeCar();
+  tap.speed = 10;
+  const env = makeEnv();
+  updatePlayerCar(tap, { forward: 0, backward: 0, left: 1, right: 0, up: 0 }, 1 / 20, env);
+  const held = makeCar();
+  held.speed = 10;
+  for (let i = 0; i < 40; i++) updatePlayerCar(held, { forward: 0, backward: 0, left: 1, right: 0, up: 0 }, 1 / 60, env);
+  assert.ok(tap.steerInput > 0 && tap.steerInput < 0.25, `a 50 ms tap steers ${tap.steerInput.toFixed(2)} of lock`);
+  assert.ok(held.steerInput > 0.85, `two thirds of a second steers ${held.steerInput.toFixed(2)} of lock`);
+  for (let i = 0; i < 20; i++) updatePlayerCar(held, { forward: 0, backward: 0, left: 0, right: 0, up: 0 }, 1 / 60, env);
+  assert.ok(held.steerInput < 0.1, 'letting go springs back to centre faster than it turned in');
+});
+
+test('hills pull at two-thirds strength: a coasting car on a 20 % descent does not run away', () => {
+  const car = makeCar();
+  const env = makeEnv({ groundHeight: (x, z) => -z * 0.2 });
+  const keys = { forward: 0, backward: 0, left: 0, right: 0, up: 0 };
+  for (let i = 0; i < 300; i++) updatePlayerCar(car, keys, 1 / 60, env);
+  assert.ok(car.speed > 0.5, `the slope still rolls the car downhill (${car.speed.toFixed(2)} m/s)`);
+  assert.ok(car.speed < 6, `five seconds downhill reach only ${car.speed.toFixed(1)} m/s`);
+});
+
+test('the chase camera heading leans toward the direction of travel in a slide', () => {
+  const car = makeCar();
+  car.speed = 12;
+  car.vx = 6; // sliding sideways toward +x while pointing along +z
+  car.cameraHeading = 0;
+  const keys = { forward: 0, backward: 0, left: 0, right: 0, up: 1 };
+  for (let i = 0; i < 10; i++) updatePlayerCar(car, keys, 1 / 60, makeEnv());
+  const travel = Math.atan2(Math.sin(car.heading) * car.speed + car.vx, Math.cos(car.heading) * car.speed + car.vz);
+  assert.ok(car.cameraHeading > car.heading + 0.02, 'the view turns toward the slide');
+  assert.ok(car.cameraHeading < travel, 'but stays between the nose and the travel direction');
+});

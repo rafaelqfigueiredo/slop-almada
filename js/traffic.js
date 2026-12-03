@@ -9,6 +9,8 @@ import { TRAM_WIDTH } from './tram-vehicle.js';
 // ease through every node on a short bezier, keep a gap to the car ahead, slow into junctions
 // (one car crosses a junction at a time), and brake for the player, the crowd and the tram.
 // Like the crowd, cars live in a pool and spawn in a ring around the camera.
+// The player can take any of them (takeCar) and leave it standing where they got out (leaveCar):
+// a left car stays in the pool, parked off the lanes, until the camera moves far away.
 
 const MAX_CARS = 26;
 const SPAWN_MIN = 45;
@@ -69,7 +71,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   scene.add(group);
 
   const cars = Array.from({ length: MAX_CARS }, () => ({
-    active: false, edge: null, s: 0, speed: 0,
+    active: false, parked: false, edge: null, s: 0, speed: 0,
     transition: null, claim: null, body: 0, colorHex: 0xffffff,
     x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0
   }));
@@ -327,6 +329,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     car.stalled = 0;
     car.honk = 0;
     car.claim = null;
+    car.parked = false;
     place(car, hit.edge, s);
     car.active = true;
     active.push(car);
@@ -335,6 +338,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   function despawn(car) {
     releaseClaim(car);
     car.active = false;
+    car.parked = false;
     car.edge = null;
     car.transition = null;
     active.splice(active.indexOf(car), 1);
@@ -393,6 +397,10 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
       const car = active[i];
       const dx = car.x - camera.position.x, dz = car.z - camera.position.z;
       const distance = Math.hypot(dx, dz);
+      if (car.parked) {
+        if (distance > DESPAWN_RANGE) despawn(car);
+        continue;
+      }
       car.stalled = car.speed < 0.05 ? car.stalled + dt : 0;
       honkAt(car, dt);
       const unseen = distance > NO_POP_RANGE || (dx * cameraForward.x + dz * cameraForward.z) / (distance || 1) < -0.1;
@@ -446,9 +454,67 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     return moved;
   }
 
+  // The car (moving or left parked) whose body is closest to x, z within range, measured to its
+  // outline so a long van can be taken from its rear door as well as its middle.
+  function nearestCar(x, z, range) {
+    let best = null, bestDistance = range;
+    for (const car of active) {
+      const body = bodies[car.body];
+      const dx = x - car.x, dz = z - car.z;
+      if (Math.abs(dx) > range + body.halfLength || Math.abs(dz) > range + body.halfLength) continue;
+      const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+      const along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+      const d = Math.hypot(Math.max(0, Math.abs(along) - body.halfLength), Math.max(0, Math.abs(across) - body.halfWidth));
+      if (d < bestDistance) { best = car; bestDistance = d; }
+    }
+    return best;
+  }
+
+  // Takes a car out of traffic for the player: its look and its motion, which the player's car carries on.
+  function takeCar(car) {
+    if (!car?.active) return null;
+    const taken = {
+      body: car.body, colorHex: car.colorHex, x: car.x, z: car.z, heading: car.heading, speed: car.parked ? 0 : car.speed
+    };
+    despawn(car);
+    draw();
+    return taken;
+  }
+
+  // Leaves the player's car standing off the lanes. With the pool full, the moving car furthest
+  // away gives up its slot (a left car only when every slot holds one).
+  function leaveCar({ body, colorHex, x, z, heading }) {
+    let car = idle.pop();
+    if (!car) {
+      let far = -1;
+      for (const other of active) {
+        const d = Math.hypot(other.x - x, other.z - z) + (other.parked ? 0 : 1e6);
+        if (d > far) { far = d; car = other; }
+      }
+      despawn(car);
+      car = idle.pop();
+    }
+    car.body = body;
+    car.colorHex = colorHex;
+    car.x = x;
+    car.z = z;
+    car.heading = heading;
+    car.speed = 0;
+    car.edge = null;
+    car.transition = null;
+    car.claim = null;
+    car.waited = car.stalled = car.honk = 0;
+    car.parked = true;
+    car.active = true;
+    pose(car);
+    active.push(car);
+    draw();
+    return car;
+  }
+
   console.info(`[traffic] ${network.nodes.length} nodes, ${network.edges.length} lane edges, pool ${MAX_CARS}`);
   return {
-    update, collectBoxes, resolveCollision, state, group, network,
+    update, collectBoxes, resolveCollision, state, group, network, nearestCar, takeCar, leaveCar,
     setCrowd(crowd) { crowdWalkers = crowd.walkers; }
   };
 }
