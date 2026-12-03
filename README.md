@@ -20,7 +20,7 @@ Then open http://localhost:8000.
 - Driving: walk up to any car, parked or moving in traffic, and press F (or the Drive button, or gamepad X) to take it.
   W accelerates, S brakes and then reverses, A and D steer, Space is the handbrake, and F gets out.
   A car taken from traffic stays where you leave it until you move far away.
-- While driving: G sounds the horn (gamepad B), J starts or quits a taxi job, and K opens the time trials.
+- While driving: G sounds the horn (gamepad B), J starts or quits a taxi job, K opens the time trials, and R puts the car back on the nearest lane.
   The panel at the bottom left shows the speed, the drift score and the current job, with an arrow toward its beacon.
 - Touch: on-screen stick and jump button.
 - Gamepad: left stick walks, button A jumps, button Y cycles the camera.
@@ -53,6 +53,9 @@ Every popular place is moved onto the nearest traffic lane, and places no lane r
 - Drift score: sliding sideways at speed builds a combo, which banks after a moment of grip and is lost in a crash.
 
 Moving cars you crash into stop and honk.
+People hit by the car are thrown as ragdolls, lie still a moment and get back up (`js/crowd.js`); walkers who see the car coming try to dive out of the way.
+Litter bins, ecopontos and waste containers (`js/street-props.js`) go tumbling when hit.
+Trees stop a slow car and fall over when hit at more than about 30 km/h.
 The best drift, the best time on each route and the taxi earnings are kept in the browser's local storage.
 
 ## The ground
@@ -71,15 +74,21 @@ Add `?raw` to the address to see the unconditioned ground.
 
 ## Paving and stairs
 
+Roads 5.5 to 16 m wide have raised calcada pavements on both sides, behind a granite kerb (`js/sidewalks.js`); they are cut at junctions and stop at paved squares.
+The kerb height is part of `groundHeight`, so walkers, cars and props stand on the pavement, and a car hops up a kerb instead of stopping against it.
+Two-way roads have a dashed white centre line, solid near junctions, and every junction has zebra crossings (passadeiras) set back on each road (`js/road-paint.js`).
+Litter bins (papeleiras) stand along the kerbs and pedestrian streets, and on wider pavements ecopontos (blue, yellow and green recycling bells and a red pilhao for batteries) stand with two waste containers.
+
 The street ribbons, the paved areas and the stairs come from `js/street-geodata.js`.
 Streets that are `highway=pedestrian` are laid in plain calcada portuguesa (small limestone setts), and ordinary roads keep asphalt.
 Paved areas from OpenStreetMap (`highway=pedestrian` areas, `place=square`, `area:highway`, promenades, piers and quays) are drawn on the ground as calcada in procedural TSL, with no image textures: a geometric mosaic with a border on squares, small setts on small pedestrian areas, and the wave pattern (ondas) on anything within about 18 m of the shore, such as the Cacilhas waterfront.
 Every pattern settles to its average colour at a distance.
 `highway=steps` ways become real stairs with treads and risers that follow the ground slope, and the player can climb them past the usual slope limit.
+Cars treat only flights with a real rise as walls: a step or two in the road is driven over.
 
 ## Pigeons
 
-`js/pigeons.js` puts up to 64 flocks of 5 to 12 city pigeons on open ground near the streets: squares, the waterfront and pedestrian streets.
+`js/pigeons.js` puts up to 170 flocks of 6 to 17 city pigeons on open ground near the streets: squares, the waterfront and pedestrian streets.
 `js/pigeon-placement.js` chooses the spots from the street and building data, never inside or near buildings and never in water, and the birds stand on `groundHeight(x, z)`.
 `js/pigeon-flock.js` is the state machine: idle pecking and shuffling, a scatter when the player comes within 8 m (further when walking fast), a low circle inside the open space around the flock, a flight to another spot that is clear of buildings, and settling.
 One instanced mesh draws all birds, with the wing flap and head bobs done in the vertex shader (`js/pigeon-model.js`), and flocks beyond about 170 m are not simulated or drawn.
@@ -91,6 +100,8 @@ The Metro Transportes do Sul surface tram runs from Cacilhas along the main aven
 Four articulated trams (two per direction) run the line back and forth at up to 43 km/h, brake into every stop, wait there and ring a bell when they leave.
 At the end of the line a tram waits out of sight before it comes back.
 `js/tram.js` runs them, `js/tram-schedule.js` is the timetable state machine, `js/tram-track.js` samples a route over the ground, and `js/tram-infrastructure.js`, `js/tram-stops.js` and `js/tram-vehicle.js` build the trackbed, platforms and trams.
+Stops have a 30 cm platform for level boarding on the low-floor trams, with ramps at both ends, a tactile strip and safety line at the edge, a glass-roofed canopy with benches, a ticket machine and validators.
+The stop layout is a generic light-rail design, not surveyed from the real stops.
 A tram is a solid body: the player cannot walk through it, and a tram brakes when the player stands on the track ahead.
 The full-screen map draws the line, the stops with their names, and the trams as they run.
 

@@ -4,9 +4,10 @@ import { TRAM_LENGTH } from './tram-vehicle.js';
 
 const PLATFORM_WIDTH = 3.2;
 const PLATFORM_LENGTH = TRAM_LENGTH + 4;
-const PLATFORM_LIFT = 0.12;
+const PLATFORM_LIFT = 0.3; // Level boarding for the low-floor Combino trams.
+const RAMP_LENGTH = 3.6; // An accessible ramp down to street level at each end.
 const KERB_CLEARANCE = 1.75;
-const SHELTER_LENGTH = 6.4;
+const SHELTER_LENGTH = 12;
 const SIGN_WIDTH = 2.0;
 const SIGN_HEIGHT = 0.62;
 const SIGN_POLE_HEIGHT = 3.1;
@@ -102,16 +103,39 @@ function shelterParts(frame, top) {
   const back = frame.side * (PLATFORM_WIDTH / 2 - 0.4);
   const half = SHELTER_LENGTH / 2;
   const at = (g, across, y, along) => placed(g, frame, across, top + y, along);
+  const blue = new THREE.Color(MTS_BLUE), lime = new THREE.Color(LIME), screen = new THREE.Color(0x101418), grey = new THREE.Color(0xb9bdc0);
+  const roofSpan = 2.5;
   const steel = [
-    at(colouredBox(1.9, 0.12, SHELTER_LENGTH + 0.4, 0, 0, 0, colors.dark), back - frame.side * 0.65, 2.4, 0),
-    at(colouredBox(0.1, 2.4, 0.1, 0, 0, 0, colors.dark), back, 1.2, -half + 0.1),
-    at(colouredBox(0.1, 2.4, 0.1, 0, 0, 0, colors.dark), back, 1.2, half - 0.1),
-    at(colouredBox(0.1, 2.4, 0.1, 0, 0, 0, colors.dark), back, 1.2, 0),
-    at(colouredBox(0.5, 0.06, 3.0, 0, 0, 0, colors.wood), back - frame.side * 0.35, 0.5, 0),
-    at(colouredBox(0.5, 0.4, 0.06, 0, 0, 0, colors.dark), back - frame.side * 0.35, 0.28, -1.4),
-    at(colouredBox(0.5, 0.4, 0.06, 0, 0, 0, colors.dark), back - frame.side * 0.35, 0.28, 1.4)
+    // Roof frame: two edge beams, cross beams, columns along the back.
+    at(colouredBox(0.14, 0.18, SHELTER_LENGTH + 0.4, 0, 0, 0, colors.dark), back - frame.side * 0.05, 2.75, 0),
+    at(colouredBox(0.14, 0.12, SHELTER_LENGTH + 0.4, 0, 0, 0, colors.dark), back - frame.side * roofSpan, 2.62, 0),
+    // A thin lime fascia along the platform edge of the roof.
+    at(colouredBox(0.04, 0.16, SHELTER_LENGTH + 0.4, 0, 0, 0, lime), back - frame.side * (roofSpan + 0.08), 2.62, 0)
   ];
-  const glass = [at(colouredBox(0.03, 1.9, SHELTER_LENGTH - 0.25, 0, 0, 0, colors.glass), back + frame.side * 0.04, 1.2, 0)];
+  for (let k = 0; k <= 4; k++) {
+    const along = -half + (SHELTER_LENGTH * k) / 4;
+    steel.push(at(colouredBox(0.12, 2.7, 0.12, 0, 0, 0, colors.dark), back, 1.35, along));
+    steel.push(at(colouredBox(roofSpan, 0.1, 0.08, 0, 0, 0, colors.dark), back - frame.side * roofSpan / 2, 2.7, along));
+  }
+  // Benches in the two middle bays.
+  for (const along of [-half / 2, half / 2]) {
+    steel.push(at(colouredBox(0.45, 0.06, 2.4, 0, 0, 0, colors.wood), back - frame.side * 0.32, 0.47, along));
+    steel.push(at(colouredBox(0.06, 0.4, 2.4, 0, 0, 0, colors.wood), back - frame.side * 0.1, 0.75, along));
+    for (const e of [-1.1, 1.1]) steel.push(at(colouredBox(0.4, 0.44, 0.06, 0, 0, 0, colors.dark), back - frame.side * 0.32, 0.22, along + e));
+  }
+  // Ticket machine beyond the shelter, facing the platform; validators by the boarding points.
+  const tm = half + 1.4;
+  steel.push(at(colouredBox(0.55, 1.75, 0.7, 0, 0, 0, blue), back - frame.side * 0.35, 0.875, tm));
+  steel.push(at(colouredBox(0.02, 0.4, 0.34, 0, 0, 0, screen), back - frame.side * 0.635, 1.35, tm));
+  steel.push(at(colouredBox(0.02, 0.12, 0.5, 0, 0, 0, lime), back - frame.side * 0.635, 1.65, tm));
+  for (const along of [-half - 1.6, 0.0, half + 3.2]) {
+    steel.push(at(colouredBox(0.1, 1.15, 0.1, 0, 0, 0, grey), back - frame.side * 1.25, 0.575, along));
+    steel.push(at(colouredBox(0.22, 0.28, 0.18, 0, 0, 0, blue), back - frame.side * 1.25, 1.25, along));
+  }
+  const glass = [
+    at(colouredBox(0.03, 2.2, SHELTER_LENGTH - 0.25, 0, 0, 0, colors.glass), back + frame.side * 0.08, 1.35, 0),
+    at(colouredBox(roofSpan, 0.03, SHELTER_LENGTH + 0.3, 0, 0, 0, colors.glass), back - frame.side * roofSpan / 2, 2.78, 0)
+  ];
   return { steel, glass };
 }
 
@@ -138,13 +162,18 @@ const SKIRT = 0.35;
 const TACTILE_WIDTH = 0.42;
 
 function platformRows(frame, heightAt) {
-  const pieces = Math.ceil(PLATFORM_LENGTH / PLATFORM_STEP);
-  return Array.from({ length: pieces + 1 }, (_, i) => {
-    const along = -PLATFORM_LENGTH / 2 + (PLATFORM_LENGTH * i) / pieces;
+  const full = PLATFORM_LENGTH + 2 * RAMP_LENGTH;
+  const pieces = Math.ceil(PLATFORM_LENGTH / PLATFORM_STEP) + 4;
+  const alongs = [];
+  for (let i = 0; i <= pieces - 4; i++) alongs.push(-PLATFORM_LENGTH / 2 + (PLATFORM_LENGTH * i) / (pieces - 4));
+  alongs.unshift(-full / 2, -full / 2 + RAMP_LENGTH / 2);
+  alongs.push(full / 2 - RAMP_LENGTH / 2, full / 2);
+  return alongs.map((along) => {
+    const lift = PLATFORM_LIFT * Math.max(0.05, Math.min(1, (full / 2 - Math.abs(along)) / RAMP_LENGTH));
     return [-1, 1].map((edge) => {
       const across = edge * frame.side * (PLATFORM_WIDTH / 2);
       const x = frame.x + frame.rx * across + frame.fx * along, z = frame.z + frame.rz * across + frame.fz * along;
-      return [x, heightAt(x, z) + PLATFORM_LIFT, z];
+      return [x, heightAt(x, z) + lift, z];
     });
   });
 }
@@ -165,9 +194,12 @@ function platformGeometry(frame, heightAt, concrete, tactile) {
   };
   const near = rows.map((r) => r[0]), far = rows.map((r) => r[1]);
   const lower = (edge) => edge.map(([x, y, z]) => [x, y - SKIRT, z]);
-  const inner = near.map((p, i) => p.map((v, k) => v + (far[i][k] - v) * (TACTILE_WIDTH / PLATFORM_WIDTH)));
-  strip(inner, far, concrete);
-  strip(near, inner, tactile);
+  const lerp = (f) => near.map((p, i) => p.map((v, k) => v + (far[i][k] - v) * f));
+  const edgeLine = lerp(0.12 / PLATFORM_WIDTH), inner = lerp((0.12 + TACTILE_WIDTH) / PLATFORM_WIDTH), safety = lerp((0.22 + TACTILE_WIDTH) / PLATFORM_WIDTH);
+  strip(safety, far, concrete);
+  strip(inner, safety, new THREE.Color(0xf2f0e8));
+  strip(edgeLine, inner, tactile);
+  strip(near, edgeLine, new THREE.Color(0xd8d4c8));
   strip(near, lower(near), concrete);
   strip(far, lower(far), concrete);
   const geometry = new THREE.BufferGeometry();
