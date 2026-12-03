@@ -4,7 +4,7 @@ import { Ragdoll, RAGDOLL_POINTS, createMover, vehicleShape, moverLocal } from '
 import { buildWalkNetwork } from './crowd-network.js';
 import { densityAt as zoneDensity, timeDensity, hourDensity, marketBoost } from './crowd-zones.js';
 import { createPerson } from './crowd-people.js';
-import { createBagMesh } from './crowd-bags.js';
+import { createBagMesh, createUmbrellaMesh } from './crowd-bags.js';
 import { createClearanceField, createSpatialIndex } from './pigeon-placement.js';
 import { TRAM_WIDTH } from './tram-vehicle.js';
 import { mulberry32 } from './random.js';
@@ -51,7 +51,7 @@ const weekday = new Date().getDay();
 const ACTIVITY_RANGE = 120;
 const BOARD_TIMEOUT = 9;
 
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null, activities = null, clock: hourOf = () => 13, crossings = [], crossingClear = null }) {
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null, activities = null, clock: hourOf = () => 13, crossings = [], crossingClear = null, rain: rainOf = () => 0 }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -63,6 +63,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   const people = Array.from({ length: POOL_SIZE }, (_, i) => createPerson(i));
   const bags = createBagMesh(POOL_SIZE);
   scene.add(bags.mesh);
+  const umbrellas = createUmbrellaMesh(POOL_SIZE);
+  scene.add(umbrellas.mesh);
 
   const walkers = people.map((person) => ({
     person, active: false, drawn: false, x: 0, z: 0, edge: null, s: 0, offset: 0, heading: 0,
@@ -280,7 +282,10 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     if (!near.length) return;
     const spot = near[Math.floor(random() * near.length)];
     if (spot.occupant || (spot.valid && !spot.valid())) return;
-    if (random() > (spot.chance ? spot.chance(hour) : 0.5) * state.time) return;
+    // In the rain, people shelter at the stops and leave the esplanadas, benches, playgrounds and pitches.
+    const wet = rainOf();
+    const weather = spot.tag && /^(bus|tram|ferry)/.test(spot.tag) ? 1 + wet : 1 - 0.9 * wet;
+    if (random() > (spot.chance ? spot.chance(hour) : 0.5) * state.time * weather) return;
     const dx = spot.x - camera.position.x, dz = spot.z - camera.position.z, range = Math.hypot(dx, dz);
     if (range < NO_POP_RANGE && (dx * cameraForward.x + dz * cameraForward.z) / range > 0.25) return;
     const walker = takeIdle(spot.who || 'adult');
@@ -786,7 +791,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     gatherMovers(dt);
     player.driving = movers.length > 0;
     // By the clock when the crowd has one (the hour's curve, today's weekday), else by the lighting preset.
-    state.targetTime = hourDensity(hourOf(), weekday);
+    // Rain keeps some people indoors.
+    state.targetTime = hourDensity(hourOf(), weekday) * (1 - 0.45 * rainOf());
     state.time += (state.targetTime - state.time) * Math.min(1, dt * POPULATION_EASE);
     forwardOf(camera, cameraForward);
     buildVehicleBoxes();
@@ -803,6 +809,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
     crowd.begin();
     bags.begin();
+    umbrellas.begin();
+    const raining = rainOf() > 0.2;
     let drawn = 0;
     for (let i = active.length - 1; i >= 0; i--) {
       const walker = active[i];
@@ -859,16 +867,21 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       drawn++;
       if (distance < BAG_RANGE) {
         bags.add(walker.person, walker.x, groundHeight(walker.x, walker.z), walker.z, rig.yaw, Math.sin(rig.phase * TAU) * rig.gait);
+        // Most people open an umbrella; not those sitting (under the shelter or a parasol) or on the ground.
+        if (raining && walker.person.bagColor < 5 && walker.activity?.kind !== 'sit' && !walker.fall) {
+          umbrellas.add(walker.person, walker.x, groundHeight(walker.x, walker.z), walker.z, rig.yaw, Math.sin(rig.phase * TAU) * rig.gait);
+        }
       }
     }
     crowd.end();
     bags.end();
+    umbrellas.end();
     state.drawn = drawn;
     state.activeCount = active.length;
   }
 
   console.info(`[crowd] ${network.nodes.length} nodes, ${network.edges.length} edges, pool ${POOL_SIZE}`);
-  return { update, state, meshes: [...crowd.meshes, bags.mesh], walkers, network, movers, board, alight, setActivities };
+  return { update, state, meshes: [...crowd.meshes, bags.mesh, umbrellas.mesh], walkers, network, movers, board, alight, setActivities };
 }
 
 export { createCrowd };

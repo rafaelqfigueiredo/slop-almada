@@ -1,5 +1,5 @@
-const TIME_IDS = ['dawn', 'sunrise', 'midday', 'golden', 'twilight', 'midnight'];
-const WEATHER_IDS = ['clear', 'partly', 'overcast', 'rain'];
+const TIME_IDS = ['dawn', 'sunrise', 'midday', 'golden', 'twilight', 'midnight', 'now'];
+const WEATHER_IDS = ['clear', 'partly', 'overcast', 'rain', 'live'];
 
 function parseClock(text) {
   const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(text);

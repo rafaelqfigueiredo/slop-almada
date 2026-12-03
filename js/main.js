@@ -45,6 +45,7 @@ import { createFerries } from './ferries.js';
 import { buildActivitySpots } from './crowd-activities.js';
 import { hourDensity, setMarkets } from './crowd-zones.js';
 import { createCityLife } from './city-life.js';
+import { lisbonHour, fetchLiveWeather } from './live-sky.js';
 import { hoursFor } from './opening-hours.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
@@ -283,6 +284,7 @@ async function initApp() {
     streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
     shops: SHOPS, places: PLACES, tram, traffic,
     clock: () => lightingSystem.hour,
+    rain: () => lightingSystem.rainAmount,
     // Walkers cross at the mapped crossings; near a signalled junction only while the cars along the road have red.
     crossings: CITY.crossings,
     crossingClear: (x, z, dx, dz) => {
@@ -616,7 +618,16 @@ async function initApp() {
 
   // Changes of time of day blend over a couple of seconds (`instant` for the first one)
   const TIME_TRANSITION = 2;
+  // "Now": the hour on the Lisbon clock, kept up to date (followLisbonClock in the loop).
+  let liveClock = false;
   function selectTime(timeId, instant = false) {
+    liveClock = timeId === 'now';
+    if (liveClock) {
+      lightingSystem.setHour(lisbonHour());
+      lightingSystem.refresh(true);
+      timeButtons.forEach((btn) => btn.classList.toggle('active', btn.getAttribute('data-time') === 'now'));
+      return;
+    }
     if (instant) {
       lightingSystem.applyPreset(timeId);
       colorGrade.applyPreset(lightingSystem.activePresetId);
@@ -629,11 +640,37 @@ async function initApp() {
     });
   }
 
-  function selectWeather(weatherId, instant = false) {
+  // "Live": today's sky and wind from IPMA's Lisboa forecast; anything else is the chosen sky with a light breeze.
+  let liveWeather = false, liveWind = null;
+  const liveButton = document.getElementById('weather-live');
+  async function selectWeather(weatherId, instant = false) {
+    liveWeather = weatherId === 'live';
+    liveWind = null;
+    if (liveWeather) {
+      weatherButtons.forEach((btn) => btn.classList.toggle('active', btn === liveButton));
+      const live = await fetchLiveWeather();
+      if (!liveWeather) return;
+      if (!live) {
+        if (liveButton) liveButton.title = 'Live weather is unavailable right now (IPMA)';
+        return;
+      }
+      lightingSystem.setWeather(live.weather, instant);
+      liveWind = live.wind;
+      if (liveButton) liveButton.title = `Live (IPMA, Lisboa, ${live.date}): ${live.weather}, ${live.tMin}–${live.tMax} °C`;
+      return;
+    }
     lightingSystem.setWeather(weatherId, instant);
     weatherButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-weather') === lightingSystem.weatherId);
     });
+  }
+  const windNow = () => liveWind ?? (lightingSystem.weatherId === 'rain' ? 0.6 : lightingSystem.weatherId === 'overcast' ? 0.4 : 0.25);
+  let clockTimer = 0;
+  function followLisbonClock(dt) {
+    if (!liveClock || (clockTimer += dt) < 20) return;
+    clockTimer = 0;
+    lightingSystem.setHour(lisbonHour());
+    lightingSystem.refresh(false);
   }
 
   // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
@@ -1207,7 +1244,8 @@ async function initApp() {
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     ferries.update(dt);
     updateStops();
-    cityLife.update(dt, lightingSystem.hour, controllerManager.getActiveEntity().position, 0.3);
+    followLisbonClock(dt);
+    cityLife.update(dt, lightingSystem.hour, controllerManager.getActiveEntity().position, windNow());
     signalPlan.tick(dt);
     signalHeads.update(signalPlan.time);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');

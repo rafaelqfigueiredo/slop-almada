@@ -44,6 +44,7 @@
   <link rel="modulepreload" href="./js/ferries.js" />
   <link rel="modulepreload" href="./js/crowd-activities.js" />
   <link rel="modulepreload" href="./js/city-life.js" />
+  <link rel="modulepreload" href="./js/live-sky.js" />
   <link rel="modulepreload" href="./js/street-attributes.js" />
   <link rel="modulepreload" href="./js/sky-model.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
@@ -140,6 +141,8 @@
       <symbol id="i-rain" viewBox="0 0 24 24"><path d="M6.5 14.5a4 4 0 0 1-.4-8 6 6 0 0 1 11.6 1.4 3.3 3.3 0 0 1-.5 6.6zM8 17.5l-1 2.5M12 17.5l-1 2.5M16 17.5l-1 2.5"/></symbol>
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5 7 7M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></symbol>
       <symbol id="i-twilight" viewBox="0 0 24 24"><path d="M3 15.5h18M7.5 19h9M8 15.5a4 4 0 0 1 8 0M17.5 4v3.2M15.9 5.6h3.2M7 7.4v1.8M6.1 8.3h1.8"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></symbol>
+      <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1z"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
       <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3.5 3.5l17 17M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.4 3.2M6.6 6.6A15.6 15.6 0 0 0 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3.1-.4 4.4-1.1M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2"/></symbol>
@@ -206,6 +209,9 @@
         <button id="time-midnight" class="time-btn" data-time="midnight" type="button" title="Night 23:00">
           <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span class="seg-label">Night</span>
         </button>
+        <button id="time-now" class="time-btn" data-time="now" type="button" title="Now: the Lisbon clock">
+          <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span class="seg-label">Now</span>
+        </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <div class="time-switch" role="group" aria-label="Weather">
@@ -220,6 +226,9 @@
         </button>
         <button id="weather-rain" class="time-btn" data-weather="rain" type="button" title="Light rain">
           <svg class="icon" aria-hidden="true"><use href="#i-rain"/></svg><span class="seg-label">Rain</span>
+        </button>
+        <button id="weather-live" class="time-btn" data-weather="live" type="button" title="Live: today's weather in Lisbon from IPMA">
+          <svg class="icon" aria-hidden="true"><use href="#i-live"/></svg><span class="seg-label">Live</span>
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
