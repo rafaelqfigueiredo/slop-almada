@@ -15,7 +15,7 @@ const MIN_APPROACH = 14;
 const vertexKey = ([x, z]) => `${Math.round(x * 10)},${Math.round(z * 10)}`;
 
 function roadPaint(streets, heightAt) {
-  const roads = streets.filter((s) => !s.pedestrian && !s.steps && s.points.length >= 2 && s.width >= 5 && s.width <= MAX_WIDTH);
+  const roads = streets.filter((s) => !s.pedestrian && !s.steps && !s.sett && s.points.length >= 2 && s.width >= 5 && s.width <= MAX_WIDTH);
 
   // Junctions: a vertex three or more road segments meet at. Its widest road sets how far back
   // the crossings stand.

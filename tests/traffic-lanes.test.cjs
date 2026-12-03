@@ -12,6 +12,7 @@ const lanes = loadModule(readFileSync(join(__dirname, '../js/traffic-lanes.js'),
 const { classifyStreet, laneLayout, laneClear, buildRoadNetwork, CAR_HALF_WIDTH, PARKING_LANE_DEPTH } = lanes;
 
 const road = (width, points = [[0, 0], [100, 0]]) => ({ pedestrian: false, steps: false, width, points });
+const oneway = (width, direction = 1) => ({ ...road(width), oneway: direction });
 
 test('pedestrian ways, stairs and alleys carry no cars', () => {
   assert.equal(classifyStreet({ pedestrian: true, steps: false, width: 5, points: [] }), null);
@@ -28,11 +29,13 @@ test('street class and speed follow the OSM width', () => {
   assert.ok(classifyStreet(road(9)).spawnWeight > classifyStreet(road(6)).spawnWeight);
 });
 
-test('wide streets are two-way, old-town widths one-way', () => {
+test('streets OSM tags one-way get one lane that way; untagged streets are two-way', () => {
   assert.equal(laneLayout(road(7)).twoWay, true);
   assert.equal(laneLayout(road(7)).lanes.length, 2);
-  assert.equal(laneLayout(road(6)).twoWay, false);
-  assert.equal(laneLayout(road(6)).lanes.length, 1);
+  assert.equal(laneLayout(road(6)).twoWay, true, 'untagged: two-way, whatever the width');
+  assert.equal(laneLayout(oneway(6)).twoWay, false);
+  assert.equal(JSON.stringify(laneLayout(oneway(6)).lanes.map((l) => l.direction)), '[1]');
+  assert.equal(JSON.stringify(laneLayout(oneway(9, -1)).lanes.map((l) => l.direction)), '[-1]', 'against the drawn direction');
 });
 
 test('opposing lanes keep right and clear each other', () => {
@@ -47,9 +50,10 @@ test('opposing lanes keep right and clear each other', () => {
 test('parking exists only where the width allows, and clears the moving lane', () => {
   assert.equal(laneLayout(road(5)).parking.length, 0);
   assert.equal(laneLayout(road(12)).parking.length, 0, 'no parking on the motorway');
-  assert.equal(laneLayout(road(6)).parking.length, 1);
-  for (const width of [6, 6.5, 7, 8]) {
-    const layout = laneLayout(road(width));
+  assert.equal(laneLayout(oneway(6)).parking.length, 1);
+  assert.equal(laneLayout(road(6)).parking.length, 0, 'a narrow two-way street has no room to park');
+  for (const layout of [oneway(6), oneway(6.5), road(7), road(8)].map(laneLayout)) {
+    const width = layout.width;
     for (const parking of layout.parking) {
       const kerbEdge = Math.abs(parking.offset) - PARKING_LANE_DEPTH / 2;
       for (const lane of layout.lanes) {
@@ -87,7 +91,7 @@ test('a two-way street yields one directed lane edge each way, on its own side',
 });
 
 test('a one-way lane gets a single drive edge and an escape back out', () => {
-  const network = buildRoadNetwork([road(6)]);
+  const network = buildRoadNetwork([oneway(6)]);
   const drive = network.edges.filter((e) => !e.escape);
   const escape = network.edges.filter((e) => e.escape);
   assert.equal(drive.length, 1);

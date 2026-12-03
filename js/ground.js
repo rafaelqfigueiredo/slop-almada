@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionWorld, sin, floor, fract, dot, vec2, vec3 } from 'three/tsl';
 import { createRoadSurfaceMaterial, createParkLawnMaterial } from './tsl-materials.js';
-import { createSettsMaterial, createWavesMaterial, createMosaicMaterial } from './calcada-materials.js';
+import { createSettsMaterial, createWavesMaterial, createMosaicMaterial, createCobblesMaterial } from './calcada-materials.js';
 import { pavedAreaGeometry, pavedAreaTriangles, outsidePavedAreas, insidePavedArea } from './paved-areas.js';
 import { GREEN_AREAS } from './amenity-geodata.js';
 import { stairGeometry } from './stair-mesh.js';
@@ -266,11 +266,14 @@ function buildGround(scene) {
   const walkable = STREETS.filter((s) => !flights.includes(s)).flatMap((s) => outsidePavedAreas(s, PAVED_AREAS));
   const settsStreets = walkable.filter((s) => s.calcada);
   const footways = walkable.filter((s) => s.pedestrian && !s.calcada);
-  const roads = walkable.filter((s) => !s.pedestrian);
+  const roads = walkable.filter((s) => !s.pedestrian && !s.sett);
+  // Roads OpenStreetMap says are paved in setts or cobbles (street-attributes.js).
+  const cobbled = walkable.filter((s) => !s.pedestrian && s.sett);
   const bySize = (a, b) => b.width - a.width;
   group.add(ribbonMesh(footways.sort(bySize), () => PEDESTRIAN_HEIGHT, pavingMaterial, 'Footways'));
   group.add(ribbonMesh(settsStreets.sort(bySize), () => PEDESTRIAN_HEIGHT, createSettsMaterial(), 'PedestrianStreets'));
   group.add(ribbonMesh(roads.sort(bySize), () => ROAD_HEIGHT, createRoadSurfaceMaterial(), 'Streets', createTramCorridor().carve));
+  if (cobbled.length) group.add(ribbonMesh(cobbled.sort(bySize), () => ROAD_HEIGHT, createCobblesMaterial(), 'CobbledStreets', createTramCorridor().carve));
 
   PAVING_MATERIALS.forEach((createMaterial, paving) => {
     const areas = PAVED_AREAS.filter((a) => a.paving === paving);

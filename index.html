@@ -34,6 +34,8 @@
   <link rel="modulepreload" href="./js/amenity-geodata.js" />
   <link rel="modulepreload" href="./js/landmarks.js" />
   <link rel="modulepreload" href="./js/elevated-streets.js" />
+  <link rel="modulepreload" href="./js/city-geodata.js" />
+  <link rel="modulepreload" href="./js/street-attributes.js" />
   <link rel="modulepreload" href="./js/sky-model.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
   <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
@@ -169,6 +171,10 @@
         </div>
         <div class="brand-subtitle">three.js · WebGPU · TSL · <span id="hud-fps" class="fps-ok">60</span> fps</div>
       </div>
+    </div>
+    <div id="street-chip" class="panel street-chip" role="status" aria-live="polite" hidden>
+      <span id="street-name" class="street-name"></span>
+      <span id="street-limit" class="street-limit" title="Speed limit (OpenStreetMap)" hidden></span>
     </div>
   </header>
 

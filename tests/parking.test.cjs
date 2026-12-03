@@ -14,7 +14,8 @@ const { planParkingSpots, JUNCTION_MARGIN } = loadModule(readFileSync(join(__dir
   imports: { './random.js': random, './traffic-lanes.js': lanes }
 });
 
-const road = (width, points = [[0, 0], [200, 0]]) => ({ pedestrian: false, steps: false, width, points });
+// One-way unless said otherwise, as most narrow residential streets in Almada are tagged.
+const road = (width, points = [[0, 0], [200, 0]], oneway = 1) => ({ pedestrian: false, steps: false, width, points, oneway });
 
 test('spots line only the streets whose width allows parking', () => {
   assert.ok(planParkingSpots([road(6)]).length > 0, 'residential street gets parked cars');

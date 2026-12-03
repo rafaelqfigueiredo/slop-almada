@@ -47,6 +47,42 @@ import { groundHeight, terrainHeight, isWater, isWalkable, SIDEWALKS } from './t
 
 // Application setup, shader warm-up and frame loop.
 
+// The nearest of `streets` within `range` of (x, z), by distance to their centre lines.
+function createStreetLookup(streets) {
+  const CELL = 24, cells = new Map();
+  const key = (cx, cz) => cx * 100003 + cz;
+  for (const street of streets) {
+    const pts = street.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+      const seg = { street, ax, az, bx, bz };
+      for (let cx = Math.floor(Math.min(ax, bx) / CELL); cx <= Math.floor(Math.max(ax, bx) / CELL); cx++) {
+        for (let cz = Math.floor(Math.min(az, bz) / CELL); cz <= Math.floor(Math.max(az, bz) / CELL); cz++) {
+          const k = key(cx, cz);
+          const list = cells.get(k);
+          if (list) list.push(seg); else cells.set(k, [seg]);
+        }
+      }
+    }
+  }
+  return (x, z, range) => {
+    let best = null, bestDistance = range;
+    const cx0 = Math.floor((x - range) / CELL), cx1 = Math.floor((x + range) / CELL);
+    const cz0 = Math.floor((z - range) / CELL), cz1 = Math.floor((z + range) / CELL);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (const s of cells.get(key(cx, cz)) || []) {
+          const dx = s.bx - s.ax, dz = s.bz - s.az, lengthSq = dx * dx + dz * dz || 1;
+          const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / lengthSq));
+          const d = Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) - s.street.width / 2;
+          if (d < bestDistance) { bestDistance = d; best = s.street; }
+        }
+      }
+    }
+    return best;
+  };
+}
+
 function ringContains(ring, x, z) {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -720,6 +756,27 @@ async function initApp() {
   try { storage = window.localStorage; } catch { /* storage blocked: scores last for the visit */ }
   const driveGames = createDriveGames({ places: PLACES, snap: snapToLane, storage });
 
+  // The street under the player: its OpenStreetMap name and, while driving, its speed limit.
+  const streetChip = document.getElementById('street-chip');
+  const streetNameEl = document.getElementById('street-name');
+  const streetLimitEl = document.getElementById('street-limit');
+  const namedStreets = createStreetLookup(STREETS.filter((s) => s.name || s.maxspeed));
+  let streetCheck = 0;
+  function updateStreetChip(dt) {
+    streetCheck -= dt;
+    if (streetCheck > 0) return;
+    streetCheck = 0.3;
+    const driving = controllerManager.mode === 'drive';
+    const p = driving ? controllerManager.car.position : controllerManager.player.position;
+    const street = namedStreets(p.x, p.z, driving ? 9 : 14);
+    const name = street?.name ?? '';
+    const limit = driving && street?.maxspeed ? String(street.maxspeed) : '';
+    if (streetChip.hidden !== !name) streetChip.hidden = !name;
+    setText(streetNameEl, name);
+    if (streetLimitEl.hidden !== !limit) streetLimitEl.hidden = !limit;
+    setText(streetLimitEl, limit);
+  }
+
   const driveHud = document.getElementById('drive-hud');
   const driveSpeed = document.getElementById('drive-speed');
   const driveDrift = document.getElementById('drive-drift');
@@ -1030,6 +1087,7 @@ async function initApp() {
     if (controllerManager.mode === 'drive') streetProps.collideCar(controllerManager.car, dt);
     streetProps.update(dt);
     if (warmedUp) updateDriveGames(dt);
+    if (warmedUp) updateStreetChip(dt);
     refreshControlHints();
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);

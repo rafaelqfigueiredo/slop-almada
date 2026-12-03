@@ -1325,3 +1325,34 @@ body.touch-enabled .map-travel { height: 42px; }
 .drive-speed { font-size: 26px; }
 .drive-actions kbd { display: none; }
 }
+
+/* The street you are on (OpenStreetMap name), and its speed limit while driving */
+.street-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 7px 12px;
+  width: fit-content;
+  max-width: min(360px, calc(100vw - 2 * var(--edge)));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text, #fff);
+}
+.street-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.street-limit {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 4px solid #d22;
+  background: #fff;
+  color: #111;
+  font-size: 12px;
+  font-weight: 800;
+  box-sizing: border-box;
+}
+.street-chip[hidden],
+.street-limit[hidden] { display: none; }

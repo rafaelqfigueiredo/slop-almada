@@ -101,8 +101,44 @@ function calcadaMaterial(blackNode) {
   return material;
 }
 
+// Granite cobbles (paralelos) for the roads OpenStreetMap paves in setts: grey stones about 12 cm
+// across in staggered rows, darker joints, a little colour from stone to stone.
+const COBBLE = 0.12;
+const GRANITE = [0.17, 0.17, 0.18];
+const cobbleShade = Fn(([p, pixel]) => {
+  const q = vec2(p).div(COBBLE).toVar();
+  const shifted = vec2(q.x.add(floor(q.y).mul(0.5)), q.y);
+  const cell = floor(shifted);
+  const local = fract(shifted);
+  const edge = min(min(local.x, float(1).sub(local.x)), min(local.y, float(1).sub(local.y)));
+  const joint = float(1).sub(smoothstep(0.04, 0.14, edge));
+  const tone = hash21(cell).mul(0.45).add(0.75);
+  const shade = float(1).sub(joint.mul(0.55)).mul(tone);
+  return mix(float(0.88), shade, detailFade(pixel, 0.05, 0.13));
+});
+const cobbleHeight = Fn(([p, pixel]) => {
+  const q = vec2(p).div(COBBLE).toVar();
+  const shifted = vec2(q.x.add(floor(q.y).mul(0.5)), q.y);
+  const local = fract(shifted);
+  const edge = min(min(local.x, float(1).sub(local.x)), min(local.y, float(1).sub(local.y)));
+  return mix(float(0.002), smoothstep(0.0, 0.35, edge).mul(0.005), detailFade(pixel, 0.04, 0.1));
+});
+function createCobblesMaterial() {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0 });
+  const pixel = pixelFootprint();
+  const p = positionWorld.xz;
+  material.colorNode = vec3(...GRANITE).mul(cobbleShade(p, pixel));
+  const height = float(cobbleHeight(p, pixel)).toVar();
+  material.normalNode = bumpedNormal(height);
+  material.roughnessNode = mix(float(0.84), float(0.45), cityUniforms.uRoadWetness.mul(0.8));
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = -2;
+  material.polygonOffsetUnits = -2;
+  return material;
+}
+
 const createSettsMaterial = () => calcadaMaterial((p, pixel) => settsBlack(p, pixel));
 const createWavesMaterial = () => calcadaMaterial((p, pixel) => wavesBlack(p, pixel));
 const createMosaicMaterial = () => calcadaMaterial((p, pixel) => mosaicBlack(p, attribute('edge', 'float'), pixel));
 
-export { createSettsMaterial, createWavesMaterial, createMosaicMaterial };
+export { createSettsMaterial, createWavesMaterial, createMosaicMaterial, createCobblesMaterial };

@@ -1,4 +1,3 @@
-import { prand } from './random.js';
 
 // The drivable street graph: which streets carry cars, where their lanes run (right-hand
 // driving), and where parking is allowed. Widths come straight from the OSM highway class
@@ -27,21 +26,24 @@ function classifyStreet(street) {
 }
 
 // Where cars sit across the street, measured positive toward the right of travel.
-// Narrow streets are one-way (old-town style); parking claims the outer PARKING_LANE_DEPTH
-// metres of the kerb side, and the moving lanes shrink toward the centre to clear it.
+// Streets OpenStreetMap tags one-way (street.oneway: +1 along the points, -1 against) carry one
+// lane that way; the rest are two-way, as OSM means an untagged street. Parking claims the outer
+// PARKING_LANE_DEPTH metres of the kerb side where it fits, and the moving lanes shrink toward the
+// centre to clear it.
 function laneLayout(street) {
   const kind = classifyStreet(street);
   if (!kind) return null;
   const width = street.width, half = width / 2;
   const parking = [];
+  const oneWay = street.oneway === 1 || street.oneway === -1;
   const fitsParking = width >= PARKING_MIN_WIDTH && width <= PARKING_MAX_WIDTH &&
-    (width < TWO_WAY_WIDTH || width >= TWO_WAY_PARKING_WIDTH);
+    (oneWay ? width < TWO_WAY_WIDTH || width >= TWO_WAY_PARKING_WIDTH : width >= TWO_WAY_PARKING_WIDTH);
   if (kind.kind !== 'motorway' && fitsParking) {
     parking.push({ side: 1, offset: half - PARKING_LANE_DEPTH / 2 });
     if (width >= 9.5) parking.push({ side: -1, offset: -(half - PARKING_LANE_DEPTH / 2) });
   }
   const parked = (side) => parking.some((p) => p.side === side);
-  const twoWay = width >= TWO_WAY_WIDTH;
+  const twoWay = !oneWay;
   const lanes = [];
   if (twoWay) {
     for (const direction of [1, -1]) {
@@ -49,8 +51,7 @@ function laneLayout(street) {
       lanes.push({ direction, offset: Math.max(0.9, Math.min(1.75, room)) });
     }
   } else {
-    const [a] = street.points[0], direction = prand(a, street.points[0][1], 9) < 0.5 ? 1 : -1;
-    lanes.push({ direction, offset: parked(direction) ? 0 : 0.3 });
+    lanes.push({ direction: street.oneway, offset: parked(street.oneway) ? 0 : 0.3 });
   }
   return { ...kind, width, twoWay, lanes, parking };
 }

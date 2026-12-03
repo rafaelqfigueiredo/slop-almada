@@ -6,8 +6,13 @@ import { createSidewalkIndex } from './sidewalks.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { LANDMARK_FEATURES } from './amenity-geodata.js';
 import { dropElevatedStreets } from './elevated-streets.js';
+import { annotateStreets } from './street-attributes.js';
+import { CITY } from './city-geodata.js';
 
 dropElevatedStreets(STREETS, LANDMARK_FEATURES.filter((f) => f.tags.man_made === 'bridge').flatMap((f) => f.rings));
+// Names, one-way directions, speed limits and cobbled surfaces from OpenStreetMap, on every street.
+const STREET_FACTS = annotateStreets(STREETS, CITY);
+console.info(`[streets] from OpenStreetMap: ${STREET_FACTS.name} named, ${STREET_FACTS.oneway} one-way, ${STREET_FACTS.maxspeed} with a speed limit, ${STREET_FACTS.sett} cobbled`);
 
 // The ground of the whole game: one height field baked from the DGT LiDAR terrain model (tools/build-terrain.mjs). The terrain
 // mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
