@@ -9,7 +9,7 @@ import { createClearanceField, createSpatialIndex } from './pigeon-placement.js'
 import { TRAM_WIDTH } from './tram-vehicle.js';
 import { mulberry32 } from './random.js';
 
-const POOL_SIZE = 280;
+const POOL_SIZE = 340;
 const DRAW_RANGE = 150;
 const SPAWN_MIN = 30;
 const SPAWN_MAX = 165;
@@ -44,7 +44,13 @@ const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b
 // and bounces off ({ ground, colliders, contact }, ragdoll.js), onHit(walker, speed) }
 // avoid(x, z) (optional): ground walkers never choose to walk along, such as the tram tracks.
 // pavement(width): the pavement width along a road that wide, where walkers keep to (sidewalks.js).
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null }) {
+// Activities: people who sit, stand or mill about at a spot for a while (crowd-activities.js gives the spots), go in
+// at a door, board a bus or get off one. A person at an activity leaves the walk network until it ends, then walks on.
+const ACTIVITY_ATTEMPTS = 6;
+const ACTIVITY_RANGE = 120;
+const BOARD_TIMEOUT = 9;
+
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null, activities = null, clock: hourOf = () => 13 }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -60,7 +66,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   const walkers = people.map((person) => ({
     person, active: false, drawn: false, x: 0, z: 0, edge: null, s: 0, offset: 0, heading: 0,
     speed: 0, pauseLeft: 0, faceHeading: 0, gaze: 0, blocked: 0, aware: 0, spawnedAt: 0,
-    fall: null, ragdoll: null
+    fall: null, ragdoll: null, activity: null
   }));
   const idle = [...walkers];
   const active = [];
@@ -208,7 +214,170 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     active.push(walker);
   }
 
+  // ----------------------------------------------------------------------------------------------
+  // Activities
+  let hour = 13, doorTimer = 0;
+  let spotsNear = activities ? createSpatialIndex(activities.spots, 40) : null;
+  function setActivities(next) { activities = next; spotsNear = createSpatialIndex(next.spots, 40); }
+
+  // An idle person of the right sort for the spot (children for the playgrounds, adults elsewhere unless any will do).
+  function takeIdle(who) {
+    for (let i = 0; i < idle.length; i++) {
+      const p = idle[i].person;
+      if (who === 'child' && p.kind !== 'child') continue;
+      if (who === 'adult' && p.kind === 'child') continue;
+      return idle.splice(i, 1)[0];
+    }
+    return null;
+  }
+
+  // Puts an idle person into play at (x, z), on the nearest walk edge for when they move on.
+  function bring(walker, x, z, heading, simTime) {
+    const hit = network.nearestEdge(x, z, 40);
+    if (!hit || !enterEdge(walker, hit.edge)) { idle.push(walker); return false; }
+    walker.s = Math.min(hit.s, hit.edge.length);
+    walker.x = x; walker.z = z;
+    walker.heading = heading;
+    walker.speed = 0;
+    walker.pauseLeft = 0;
+    walker.faceHeading = heading;
+    walker.blocked = 0;
+    walker.gaze = 0;
+    walker.person.rig.placed = false;
+    walker.active = true;
+    walker.spawnedAt = simTime;
+    active.push(walker);
+    return true;
+  }
+
+  function trySpawnActivity(camera, simTime) {
+    if (idle.length < 8) return;
+    const angle = random() * TAU, distance = 8 + Math.sqrt(random()) * (ACTIVITY_RANGE - 8);
+    const near = spotsNear.within(camera.position.x + Math.cos(angle) * distance, camera.position.z + Math.sin(angle) * distance, 0, 25);
+    if (!near.length) return;
+    const spot = near[Math.floor(random() * near.length)];
+    if (spot.occupant || (spot.valid && !spot.valid())) return;
+    if (random() > (spot.chance ? spot.chance(hour) : 0.5) * state.time) return;
+    const dx = spot.x - camera.position.x, dz = spot.z - camera.position.z, range = Math.hypot(dx, dz);
+    if (range < NO_POP_RANGE && (dx * cameraForward.x + dz * cameraForward.z) / range > 0.25) return;
+    const walker = takeIdle(spot.who || 'adult');
+    if (!walker) return;
+    if (!bring(walker, spot.x, spot.z, spot.yaw ?? 0, simTime)) return;
+    const [lo, hi] = spot.duration || [40, 240];
+    walker.activity = {
+      kind: spot.kind, spot, time: 0, until: lo + random() * (hi - lo), tx: spot.x, tz: spot.z, retarget: 0,
+      pose: spot.kind === 'sit' ? { ...(spot.pose || {}), crossed: random() < 0.3, look: (random() - 0.5) * 0.8 } : null
+    };
+    spot.occupant = walker;
+  }
+
+  // Ends the activity; `walkOn`: the person stands and goes back to their way.
+  function endActivity(walker, walkOn = true) {
+    const act = walker.activity;
+    if (!act) return;
+    if (act.spot && act.spot.occupant === walker) act.spot.occupant = null;
+    walker.activity = null;
+    if (walkOn) {
+      walker.pauseLeft = 0;
+      walker.speed = 0;
+    }
+  }
+
+  // One frame of an activity. False when the person is gone (boarded, went in).
+  function stepActivity(walker, dt) {
+    const act = walker.activity;
+    act.time += dt;
+    const spot = act.spot;
+    if (act.kind === 'board') {
+      const dx = act.tx - walker.x, dz = act.tz - walker.z, d = Math.hypot(dx, dz);
+      if (d < 0.6 || act.time > BOARD_TIMEOUT) return false;
+      const step = Math.min(d, walker.person.speed * 1.15 * dt);
+      walker.x += dx / d * step;
+      walker.z += dz / d * step;
+      walker.heading = Math.atan2(dx, dz);
+      return true;
+    }
+    const closing = spot.chance && spot.chance(hour) <= 0;
+    if (act.time > act.until || (spot.valid && !spot.valid()) || (closing && act.time > 5)) {
+      endActivity(walker);
+      return true;
+    }
+    if (act.kind === 'sit') {
+      walker.x = spot.x; walker.z = spot.z;
+      walker.heading = spot.yaw;
+    } else if (act.kind === 'stand') {
+      // Shifting on the feet now and then, mostly facing the way the spot looks.
+      act.retarget -= dt;
+      if (act.retarget <= 0) { act.retarget = 3 + random() * 8; act.face = (spot.yaw ?? 0) + (random() - 0.5) * 1.2; }
+      walker.heading = act.face ?? spot.yaw ?? 0;
+    } else if (act.kind === 'wander') {
+      // Milling about the spot: to a random point within its radius, a pause, another point.
+      const dx = act.tx - walker.x, dz = act.tz - walker.z, d = Math.hypot(dx, dz);
+      if (d < 0.3) {
+        act.retarget -= dt;
+        if (act.retarget <= 0) {
+          const a = random() * TAU, r = Math.sqrt(random()) * (spot.radius || 3);
+          act.tx = spot.x + Math.cos(a) * r; act.tz = spot.z + Math.sin(a) * r;
+          act.retarget = random() * (spot.restless ? 0.6 : 4);
+        }
+      } else {
+        const pace = walker.person.speed * (spot.run ? 1.9 : 0.6);
+        const step = Math.min(d, pace * dt);
+        walker.x += dx / d * step;
+        walker.z += dz / d * step;
+        walker.heading = Math.atan2(dx, dz);
+      }
+    }
+    return true;
+  }
+
+  // Everyone waiting at spots tagged `tag` walks to (x, z) and is gone (boards the bus, the tram or the ferry).
+  function board(tag, x, z) {
+    let n = 0;
+    for (const w of active) {
+      if (!w.activity || w.activity.spot?.tag !== tag || w.fall) continue;
+      if (w.activity.spot.occupant === w) w.activity.spot.occupant = null;
+      w.activity = { kind: 'board', spot: null, time: 0, tx: x + (random() - 0.5) * 0.8, tz: z + (random() - 0.5) * 0.8 };
+      n++;
+    }
+    return n;
+  }
+
+  // `count` people step out at (x, z) and walk off: off the bus, out of a shop.
+  function alight(x, z, count, simTime = clock, heading = random() * TAU) {
+    let n = 0;
+    for (let i = 0; i < count; i++) {
+      const walker = takeIdle('any');
+      if (!walker) break;
+      if (bring(walker, x + (random() - 0.5) * 1.2, z + (random() - 0.5) * 1.2, heading, simTime)) n++;
+    }
+    return n;
+  }
+
+  // Shop doors: now and then someone passing goes in at an open door, or someone comes out of one.
+  function useDoors(camera) {
+    const doors = activities.doors;
+    if (!doors?.length) return;
+    const near = activities.doorsNear(camera.position.x, camera.position.z, 70);
+    if (!near.length) return;
+    const door = near[Math.floor(random() * near.length)];
+    const open = door.chance ? door.chance(hour) : 0.5;
+    if (open <= 0 || random() > open * 0.6) return;
+    if (random() < 0.5) {
+      alight(door.x, door.z, 1, clock, door.yaw ?? 0);
+      return;
+    }
+    let best = null, bestDistance = 14;
+    for (const w of active) {
+      if (w.activity || w.fall || w.person.kind === 'child') continue;
+      const d = Math.hypot(w.x - door.x, w.z - door.z);
+      if (d < bestDistance) { bestDistance = d; best = w; }
+    }
+    if (best) best.activity = { kind: 'board', spot: null, time: 0, tx: door.x, tz: door.z };
+  }
+
   function despawn(walker) {
+    endActivity(walker, false);
     walker.fall = null;
     walker.active = false;
     walker.drawn = false;
@@ -337,7 +506,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       if (list) list.push(w); else separation.set(k, [w]);
     }
     for (const w of active) {
-      if (!w.drawn || w.fall) continue;
+      if (!w.drawn || w.fall || (w.activity && w.activity.kind !== 'wander')) continue;
       const cx = Math.floor(w.x / 2), cz = Math.floor(w.z / 2);
       for (let i = -1; i <= 1; i++) {
         for (let j = -1; j <= 1; j++) {
@@ -461,6 +630,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     }
     ragdoll.wake();
     walker.fall = walker.fall || { mode: '', time: 0, lie: 0, start: 0, x: 0, z: 0, yaw: 0, ground: 0, rise: null, pose: null };
+    endActivity(walker, false);
     walker.fall.mode = 'tumble';
     walker.fall.time = 0;
     walker.fall.lie = 0;
@@ -552,6 +722,12 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const cx = camera.position.x, cz = camera.position.z;
     const attempts = active.length < POOL_SIZE * 0.5 ? SPAWN_ATTEMPTS * 3 : SPAWN_ATTEMPTS;
     for (let i = 0; i < attempts; i++) trySpawn(camera, time);
+    if (activities) {
+      hour = hourOf();
+      for (let i = 0; i < ACTIVITY_ATTEMPTS; i++) trySpawnActivity(camera, time);
+      doorTimer -= dt;
+      if (doorTimer <= 0) { doorTimer = 0.5; useDoors(camera); }
+    }
 
     crowd.begin();
     bags.begin();
@@ -567,8 +743,12 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
         if (updateFall(walker, dt, distance, walker.drawn)) continue;
       }
       previous.x = walker.x; previous.z = walker.z;
-      if (!steer(walker, dt)) { despawn(walker); continue; }
-      if (distance < DRAW_RANGE) keepOnWalkableGround(walker, previous, dt);
+      if (walker.activity) {
+        if (!stepActivity(walker, dt)) { despawn(walker); continue; }
+      } else {
+        if (!steer(walker, dt)) { despawn(walker); continue; }
+        if (distance < DRAW_RANGE) keepOnWalkableGround(walker, previous, dt);
+      }
 
       const toX = walker.x - cx, toZ = walker.z - cz;
       const inView = distance < 22 || (toX * cameraForward.x + toZ * cameraForward.z) / distance > 0.15;
@@ -593,6 +773,14 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
         drawn++;
         continue;
       }
+      const act = walker.activity;
+      if (act && act.kind === 'sit') {
+        const spot = act.spot;
+        rig.sit(walker.x, walker.z, spot.yaw, spot.seatY, spot.groundY, act.pose);
+        crowd.add(rig, distance);
+        drawn++;
+        continue;
+      }
       updateGaze(walker, dt);
       rig.update(dt, walker.x, walker.z, walker.heading, ground, null, 0, true);
       crowd.add(rig, distance);
@@ -608,7 +796,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   }
 
   console.info(`[crowd] ${network.nodes.length} nodes, ${network.edges.length} edges, pool ${POOL_SIZE}`);
-  return { update, state, meshes: [...crowd.meshes, bags.mesh], walkers, network, movers };
+  return { update, state, meshes: [...crowd.meshes, bags.mesh], walkers, network, movers, board, alight, setActivities };
 }
 
 export { createCrowd };

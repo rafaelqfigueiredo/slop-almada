@@ -41,7 +41,7 @@ const BUS_MIN_WIDTH = 7;
 const BUS_COLOR = 0xe8b818;
 const BUS_DWELL = 7; // Seconds at each stop.
 
-function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [] }) {
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [], onBusStop = null }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
@@ -241,6 +241,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
         const ahead = stop.s - car.s;
         vMax = Math.min(vMax, Math.sqrt(2 * BRAKING * Math.max(0, ahead)), Math.max(0, ahead) * 0.9 + 0.05);
         if (ahead < 0.6 && car.speed < 0.4) {
+          if (car.dwell === 0) onBusStop?.(stop.id, car);
           car.dwell += dt;
           vMax = 0;
           if (car.dwell > BUS_DWELL) { car.lastStop = stop.id; car.dwell = 0; }

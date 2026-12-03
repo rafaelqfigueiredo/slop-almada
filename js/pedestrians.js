@@ -2608,6 +2608,57 @@ class PersonRig {
   }
 
   /**
+   * Sitting at (x, z) facing `yaw` on a seat `seatY` high (world height of the seat top), feet on the ground at
+   * `groundY`. `lean` tips the back (positive back, as on a bench; negative forward, as at a café table); the hands
+   * rest at `hands`: 'lap', or 'table' (forearms forward on a table top at `tableY`). `look` turns the head. The next
+   * walking update() stands the person back up.
+   */
+  sit(x, z, yaw, seatY, groundY, { lean = 0.12, hands = 'lap', tableY = 0, look = 0, crossed = false } = {}) {
+    const s = this.s;
+    this.gait = this.run = 0;
+    this.x = x;
+    this.z = z;
+    this.yaw = yaw;
+    this.posed = true;
+    this.placed = true;
+    _qRoot.setFromAxisAngle(_yAxis, yaw);
+    _rootPos.set(x, 0, z);
+    const toWorld = (local) => local.applyQuaternion(_qRoot).add(_rootPos);
+
+    // Pelvis on the seat, tipped back or forward; chest a little further; head level, turned by `look`
+    qX(_qPelvis, -lean).premultiply(_qRoot);
+    toWorld(_pelvis.set(0, 0, -0.04 * s));
+    _pelvis.y = seatY + 0.1 * s;
+    this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
+    _qChest.copy(_qPelvis).multiply(qX(_q, lean * 0.4 + (hands === 'table' ? 0.18 : 0)));
+    this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
+    _qa.setFromAxisAngle(_yAxis, yaw + look).multiply(qX(_q, 0.08));
+    this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v);
+    this.writeBone(BONE.HEAD, _qa, _v);
+    this.headPosition = (this.headPosition || new THREE.Vector3()).copy(_v);
+    this.headQuaternion = (this.headQuaternion || new THREE.Quaternion()).copy(_qa);
+
+    _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
+    for (let i = 0; i < 2; i++) {
+      const side = SIDES[i];
+      // Hands on the thighs, or forward on the table
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
+      if (hands === 'table') toWorld(_target.set(side * 0.16 * s, 0, 0.42 * s)).setY(tableY + 0.06);
+      else toWorld(_target.set(side * 0.12 * s, 0, 0.26 * s)).setY(seatY + 0.17 * s);
+      _pole.set(side * 0.5, -1, -0.5).applyQuaternion(_qRoot);
+      this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _fwd, side * ARM_BIND_ABDUCTION);
+
+      // Feet flat on the ground ahead of the seat; legs crossed puts one ankle up by the other knee
+      const up = crossed && i === 0;
+      toWorld(_target.set(side * (up ? -0.02 : 0.13) * s, 0, (up ? 0.42 : 0.5) * s));
+      _target.y = up ? seatY + 0.12 * s : groundY + ANKLE_H * s;
+      this.jointFrom(BONE.PELVIS, LIMB.thigh[i], _qPelvis, _pelvis, _hip);
+      const ankle = this.solveLeg(i, _hip, _target, yaw);
+      this.writeFoot(i, ankle, _qa.copy(_qRoot).multiply(qX(_q, up ? 0.5 : 0)), 0);
+    }
+  }
+
+  /**
    * Riding a bicycle: `root` (Object3D) is the bike frame (pose in its parent's space, e.g. the scene), `crank` the
    * pedal crank angle. Seat, bars and bottom bracket in the frame's space (metres, +Z forward).
    */

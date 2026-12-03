@@ -42,6 +42,8 @@ import { buildCitySigns, facadeSpots } from './city-signs.js';
 import { planBusStops, buildBusStops } from './bus-stops.js';
 import { buildCityFeatures, planLotSpots } from './city-features.js';
 import { createFerries } from './ferries.js';
+import { buildActivitySpots } from './crowd-activities.js';
+import { hoursFor } from './opening-hours.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
@@ -268,6 +270,7 @@ async function initApp() {
   const traffic = createTraffic(scene, {
     signals: signalPlan,
     busStops: busStops.stops,
+    onBusStop: (id, bus) => onBusStop?.(id, bus),
     network: roadNetwork, tram, audio: audioSystem,
     displaced: (out) => parkedCars.displacedSpots(out)
   });
@@ -276,6 +279,7 @@ async function initApp() {
   const crowd = createCrowd(scene, {
     streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
     shops: SHOPS, places: PLACES, tram, traffic,
+    clock: () => lightingSystem.hour,
     avoid: (x, z) => tramCorridor.contains(x, z, 0.4),
     pavement: pavementWidth,
     knockdown: {
@@ -347,6 +351,63 @@ async function initApp() {
       if (kind === 'trunk' && speed > 2) driveGames.crash(speed);
     }
   });
+
+  // People using the places (crowd-activities.js): the esplanadas while the café is open, the benches, the bus,
+  // tram and ferry stops, the playgrounds and pitches, the school gates, and the doors of the open shops.
+  const esplanadaNames = CITY.esplanadas.filter(([, , name]) => name);
+  const cafeHours = (x, z) => {
+    const near = esplanadaNames.find(([ex, ez]) => Math.hypot(ex - x, ez - z) < 18);
+    return near ? hoursFor(near[2], near[0], near[1]) : null;
+  };
+  const shopDoors = facadeSpots(REAL_BUILDINGS, STREETS, SHOPS).map((spot) => ({
+    x: spot.x + spot.nx * 0.5, z: spot.z + spot.nz * 0.5, yaw: Math.atan2(spot.nx, spot.nz),
+    hours: hoursFor(spot.of[2], spot.of[0], spot.of[1])
+  }));
+  const terminalPlace = PLACES.find((p) => p.name === 'Terminal Fluvial de Cacilhas');
+  const ferryBerth = ferries.ferries[0]?.path.at(ferries.ferries[0].path.total);
+  const ferryTerminal = terminalPlace && ferryBerth ? (() => {
+    // On the quay between the terminal building and the berth, facing the boat.
+    const hit = crowd.network.nearestEdge((terminalPlace.x + ferryBerth.x) / 2, (terminalPlace.z + ferryBerth.z) / 2, 60);
+    if (!hit) return null;
+    const a = crowd.network.nodes[hit.edge.from];
+    const x = a.x + hit.edge.dx * hit.s, z = a.z + hit.edge.dz * hit.s;
+    return { x, z, yaw: Math.atan2(ferryBerth.x - x, ferryBerth.z - z) };
+  })() : null;
+  crowd.setActivities(buildActivitySpots({
+    props: streetProps.props, busStops: busStops.stops, tramStops: TRAM_STOPS, ferryTerminal, city: CITY, shopDoors, groundHeight, cafeHours
+  }));
+  // Boarding and getting off: buses at their stops, trams at the platforms, the ferry at Cacilhas.
+  const onBusStop = (stopId, bus) => {
+    const stop = busStops.stops[stopId];
+    if (!stop) return;
+    const doorX = bus.x + Math.sin(bus.heading) * 4, doorZ = bus.z + Math.cos(bus.heading) * 4;
+    crowd.board(`bus:${stopId}`, doorX, doorZ);
+    crowd.alight(stop.x, stop.z, Math.floor(Math.random() * 3), elapsed, stop.heading + Math.PI);
+  };
+  const tramCalls = new Map();
+  function updateStops() {
+    for (const t of tram.trams) {
+      const runner = t.runner;
+      const at = runner.state === 'dwelling' && !runner.hidden ? runner.stop?.name : null;
+      if (at && tramCalls.get(t) !== at) {
+        const pose = t.vehicle.modules[1].pose;
+        crowd.board(`tram:${at}`, pose.x, pose.z);
+        const stop = TRAM_STOPS.find((s) => s.name === at);
+        const platform = stop?.platforms?.flat().reduce((best, p) => (!best || Math.hypot(p[0] - pose.x, p[1] - pose.z) < Math.hypot(best[0] - pose.x, best[1] - pose.z) ? p : best), null);
+        if (platform) crowd.alight(platform[0], platform[1], 1 + Math.floor(Math.random() * 4), elapsed);
+      }
+      tramCalls.set(t, at);
+    }
+    for (const f of ferries.ferries) {
+      const berthed = f.state && !f.state.moving;
+      if (berthed && !f.called && ferryTerminal) {
+        crowd.board('ferry', f.state.x, f.state.z);
+        f.alighting = 10;
+      }
+      f.called = berthed;
+      if (f.alighting > 0 && ferryTerminal && Math.random() < 0.08) { crowd.alight(ferryTerminal.x, ferryTerminal.z, 1, elapsed); f.alighting--; }
+    }
+  }
 
   controllerManager.setDriving({
     parkedCars,
@@ -1123,6 +1184,7 @@ async function initApp() {
     gamepadControls.update(dt);
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     ferries.update(dt);
+    updateStops();
     signalPlan.tick(dt);
     signalHeads.update(signalPlan.time);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
