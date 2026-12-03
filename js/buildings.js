@@ -13,6 +13,7 @@ import { lowestGroundUnder } from './terrain.js';
 import { createBuildingFootprints } from './building-footprints.js';
 import { paintBuilding } from './building-paint.js';
 import { familyOf } from './building-family.js';
+import { overrideFor } from './building-overrides.js';
 import { planRoof } from './building-roofs.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32 } from './random.js';
@@ -182,11 +183,12 @@ function buildCityBlocks(scene) {
     for (const reserve of nearbyReserves(b, 1)) {
       if (plasterOf.has(reserve.polygons)) touching.add(plasterOf.get(reserve.polygons));
     }
-    const family = familyOf(b);
-    const paint = paintBuilding(b, [...touching], family);
+    const override = overrideFor(b);
+    const family = override?.family ?? familyOf(b);
+    const paint = paintBuilding(b, [...touching], family, override);
     plasterOf.set(b.polygons, paint.plaster);
     // The survey has no building-use data; choose retail independently of facade style and roof details.
-    const storefronts = b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
+    const storefronts = override?.storefronts ?? (b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55);
     const baseY = lowestGroundUnder(b.polygons);
     const record = { ...b, tone, storefronts, baseY, paint, family, roof: planRoof(b, family), groundFloor: paint.look[1] };
     surveyedRecords.push(record);

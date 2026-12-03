@@ -33,6 +33,7 @@ import { createCrowd } from './crowd.js';
 import { createTramCorridor } from './tram-corridor.js';
 import { buildRoadNetwork } from './traffic-lanes.js';
 import { buildParkedCars } from './parked-cars.js';
+import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
 import { SHOPS } from './shop-geodata.js';
 import { groundHeight, isWater, isWalkable } from './terrain.js';
@@ -153,6 +154,8 @@ async function initApp() {
     streets: STREETS, colliders: cityBlocks.colliders, trees: REAL_TREES, carve: tramCorridor.carve, junctions
   });
   cityBlocks.colliders.push(...parkedCars.colliders);
+  const furniture = buildStreetFurniture(scene, { heightAt: groundHeight });
+  cityBlocks.colliders.push(...furniture.colliders);
   markInit('parked');
 
   // 4. Initialize the player controller & camera system

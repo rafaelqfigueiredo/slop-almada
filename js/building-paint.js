@@ -106,8 +106,9 @@ function detailFor(family, rand) {
 }
 
 // The paint of the building at cx, cz (a pure function of its place); `avoid` lists plaster indices of touching
-// neighbours, which the building steps past so that a row of houses does not repeat one colour
-function paintBuilding(b, avoid = [], family = familyOf(b)) {
+// neighbours, which the building steps past so that a row of houses does not repeat one colour. A surveyed
+// `override` (building-overrides.js) pins any of the dice to the building's real look
+function paintBuilding(b, avoid = [], family = familyOf(b), override = null) {
   const { cx, cz, height } = b;
   const rand = mulberry32(Math.round(cx * 31 + cz * 17) ^ 0x50415054);
   const candidates = PLASTERS_OF[family];
@@ -126,6 +127,7 @@ function paintBuilding(b, avoid = [], family = familyOf(b)) {
     if (tiledRoll < WHOLE_TILED) azulejo = blue ? AZULEJO.blueWhole : AZULEJO.greenWhole;
     else if (tiledRoll < WHOLE_TILED + LOWER_TILED) azulejo = blue ? AZULEJO.blueLower : AZULEJO.greenLower;
   }
+  azulejo = override?.azulejo ?? (override?.wall !== undefined ? AZULEJO.none : azulejo);
 
   const band = azulejo ? BANDS.none : bandFor(family, rand);
   const accent = pick(accents, rand());
@@ -134,8 +136,11 @@ function paintBuilding(b, avoid = [], family = familyOf(b)) {
   const detail = detailFor(family, rand);
 
   return {
-    plaster, wall, accent: azulejo ? 0xf1ebdc : accent, family: family,
-    style: [azulejo, frame, band, shutters],
+    plaster,
+    wall: override?.wall ?? wall,
+    accent: override?.accent ?? (azulejo ? 0xf1ebdc : accent),
+    family: family,
+    style: [azulejo, override?.frame ?? frame, override?.band ?? band, override?.shutters ?? shutters],
     look: [family, floorHeightOf(family, height), bayWidthOf(family), detail]
   };
 }
