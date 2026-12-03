@@ -29,9 +29,16 @@ const BODY_TYPES = [
     name: 'bus', length: 11.2, width: 2.5, belt: 1.25, roof: 3.05,
     cabinBack: -5.5, cabinFront: 5.45, rakeFront: 0.12, rakeBack: 0.02, hoodDrop: 0, tailDrop: 0, overhang: 2.5,
     topBand: 0.5, destination: true
+  },
+  // A rubbish truck: a short cab ahead of a tall box body (traffic.js, at night, calling at the ecopontos).
+  {
+    name: 'truck', length: 8.2, width: 2.45, belt: 1.35, roof: 3.0,
+    cabinBack: 1.9, cabinFront: 3.55, rakeFront: 0.12, rakeBack: 0.02, hoodDrop: 0, tailDrop: 0, overhang: 0.6,
+    topBand: 1.2
   }
 ];
 const BUS_BODY = 3;
+const TRUCK_BODY = 4;
 
 // Everyday Portuguese kerbside mix: mostly whites, greys and silvers, some dark blues and
 // reds, the odd warm accent. Weights sum to 1.
@@ -171,4 +178,4 @@ function createCarMaterials({ lit = false } = {}) {
   };
 }
 
-export { createCarBodies, createCarMaterials, pickCarColor, CAR_PALETTE, BODY_TYPES, BUS_BODY };
+export { createCarBodies, createCarMaterials, pickCarColor, CAR_PALETTE, BODY_TYPES, BUS_BODY, TRUCK_BODY };

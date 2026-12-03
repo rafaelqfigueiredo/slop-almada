@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork } from './traffic-lanes.js';
-import { createCarBodies, createCarMaterials, pickCarColor, BUS_BODY } from './car-model.js';
+import { createCarBodies, createCarMaterials, pickCarColor, BODY_TYPES, BUS_BODY, TRUCK_BODY } from './car-model.js';
 import { groundHeight } from './terrain.js';
 import { mulberry32 } from './random.js';
 import { TRAM_WIDTH } from './tram-vehicle.js';
@@ -39,9 +39,16 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const BUS_SHARE = 0.12; // Of the cars spawned on streets at least BUS_MIN_WIDTH wide.
 const BUS_MIN_WIDTH = 7;
 const BUS_COLOR = 0xe8b818;
+// Special vehicles (car.role): morning deliveries double-parked with their hazards on, the night rubbish truck
+// stopping at the ecopontos, now and then an ambulance on its way to a hospital, and the police after a bad crash.
+const VAN_BODY = 2;
+const DELIVERY_COLORS = [0xf4f4f0, 0xf4f4f0, 0xe9e9e5, 0xd9dad6, 0xc9a22d];
+const POLICE_COLOR = 0x1d2f55;
+const AMBULANCE_COLOR = 0xf6f3e6;
+const AMBER = 0xffa31a, BLUE = 0x2a6bff;
 const BUS_DWELL = 7; // Seconds at each stop.
 
-function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [], onBusStop = null, busyness = () => 1 }) {
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [], onBusStop = null, busyness = () => 1, clock = () => 13, hospitals = [], ecopontos = [] }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
@@ -94,7 +101,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
 
   const cars = Array.from({ length: MAX_CARS }, () => ({
     active: false, parked: false, edge: null, s: 0, speed: 0,
-    transition: null, claim: null, body: 0, colorHex: 0xffffff, dwell: 0, lastStop: -1,
+    transition: null, claim: null, body: 0, colorHex: 0xffffff, dwell: 0, lastStop: -1, role: null, halt: 0, target: null, visited: null, driveFor: 0,
     x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0, shaken: 0
   }));
   const idle = [...cars];
@@ -113,7 +120,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   };
   const probeA = { x: 0, z: 0 }, probeB = { x: 0, z: 0 }, probeC = { x: 0, z: 0 };
 
-  function chooseNext(edge) {
+  function chooseNext(edge, car = null) {
     const node = network.nodes[edge.to];
     let options = node.edges.filter((next) => !next.escape && !(next.to === edge.from && next.streetId === edge.streetId));
     if (!options.length) options = node.edges.filter((next) => !(next.to === edge.from && next.streetId === edge.streetId));
@@ -121,7 +128,14 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     if (!options.length) return null;
     const weighted = options.map((next) => {
       const straight = next.dx * edge.dx + next.dz * edge.dz;
-      return { next, weight: (0.2 + Math.max(0, straight + 0.7) ** 2) * (0.2 + next.spawnWeight) };
+      let weight = (0.2 + Math.max(0, straight + 0.7) ** 2) * (0.2 + next.spawnWeight);
+      // On a call: strongly prefer the way that heads for the destination.
+      if (car?.target) {
+        const node = network.nodes[next.from];
+        const tx = car.target.x - node.x, tz = car.target.z - node.z, d = Math.hypot(tx, tz) || 1;
+        weight *= (0.15 + Math.max(0, (next.dx * tx + next.dz * tz) / d)) ** 3 * 8;
+      }
+      return { next, weight };
     });
     let pick = random() * weighted.reduce((sum, w) => sum + w.weight, 0);
     for (const w of weighted) {
@@ -132,7 +146,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   }
 
   function beginTransition(car) {
-    const edge = car.edge, next = chooseNext(edge);
+    const edge = car.edge, next = chooseNext(edge, car);
     if (!next) return false;
     const rIn = Math.min(TURN_RADIUS, edge.length * 0.33);
     const rOut = Math.min(TURN_RADIUS, next.length * 0.33);
@@ -200,11 +214,53 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     return free;
   }
 
+  // What the special vehicles stop for. Returns true while the car stands still for its job.
+  function standForJob(car, dt) {
+    if (car.halt > 0) {
+      car.halt -= dt;
+      return true;
+    }
+    if (car.transition) return false;
+    const toNode = car.edge.length - car.s;
+    if (car.role === 'delivery') {
+      car.driveFor -= dt;
+      if (car.driveFor < 0 && toNode > 7 && car.s > 3 && !network.nodes[car.edge.to].signal) {
+        car.halt = 35 + random() * 55;
+        car.driveFor = 50 + random() * 80;
+        return true;
+      }
+    } else if (car.role === 'refuse') {
+      // Round the ecopontos, nearest unvisited first.
+      if (!car.target) {
+        car.visited = car.visited || new Set();
+        let best = -1, bestD = Infinity;
+        ecopontos.forEach((e, i) => { const d = Math.hypot(e.x - car.x, e.z - car.z); if (!car.visited.has(i) && d > 15 && d < bestD) { best = i; bestD = d; } });
+        if (best >= 0) { car.target = ecopontos[best]; car.eco = best; }
+      }
+      const e = car.target;
+      if (e && Math.hypot(e.x - car.x, e.z - car.z) < 13) {
+        car.halt = 16 + random() * 8;
+        car.visited.add(car.eco);
+        car.target = null;
+        audio?.emit('crash', { x: e.x, y: car.y + 1.5, z: e.z, seed: car.eco, id: car }, { range: 70, intensity: 0.3, severity: 0.12 });
+        return true;
+      }
+    } else if (car.target && Math.hypot(car.target.x - car.x, car.target.z - car.z) < (car.role === 'police' ? 22 : 30)) {
+      car.halt = car.role === 'police' ? 90 : 40;
+      car.arrived = true;
+      car.target = null;
+      return true;
+    }
+    return false;
+  }
+
   function targetSpeed(car, dt) {
     if (car.shaken > 0) return 0;
+    if (car.role && standForJob(car, dt)) return 0;
     const edge = car.edge;
     const body = bodies[car.body];
-    let vMax = edge.speed * (edge.escape ? 0.6 : 1);
+    const onCall = car.target && (car.role === 'ambulance' || car.role === 'police');
+    let vMax = edge.speed * (edge.escape ? 0.6 : 1) * (onCall ? 1.3 : car.role === 'refuse' ? 0.7 : 1);
 
     let toNode;
     if (car.transition) {
@@ -368,6 +424,18 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     if (car.body < 0) car.body = 0;
     car.colorHex = pickCarColor(random());
     if (hit.edge.width >= BUS_MIN_WIDTH && !hit.edge.escape && random() < BUS_SHARE) { car.body = BUS_BODY; car.colorHex = BUS_COLOR; }
+    car.role = null; car.halt = 0; car.target = null; car.visited = null; car.driveFor = 15 + random() * 40;
+    if (car.body !== BUS_BODY) {
+      const h = clock();
+      if ((h >= 21 || h < 6.5) && ecopontos.length && !active.some((c) => c.role === 'refuse') && random() < 0.35) {
+        car.body = TRUCK_BODY; car.colorHex = 0xf2f2ee; car.role = 'refuse';
+      } else if (h >= 7 && h < 11.5 && car.body === VAN_BODY && random() < 0.7) {
+        car.role = 'delivery'; car.colorHex = DELIVERY_COLORS[Math.floor(random() * DELIVERY_COLORS.length)];
+      } else if (hospitals.length && random() < 0.012 && !active.some((c) => c.role === 'ambulance')) {
+        car.body = VAN_BODY; car.colorHex = AMBULANCE_COLOR; car.role = 'ambulance';
+        car.target = hospitals.reduce((best, p) => (Math.hypot(p.x - probeA.x, p.z - probeA.z) < Math.hypot(best.x - probeA.x, best.z - probeA.z) ? p : best));
+      }
+    }
     car.dwell = 0;
     car.lastStop = -1;
     car.speed = hit.edge.speed * 0.6;
@@ -419,6 +487,62 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     }
   }
 
+  // Hazard lights, the rubbish truck's beacon, and blue lights: small bright boxes on the special vehicles.
+  const lightMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicNodeMaterial({ color: 0xffffff, toneMapped: false }), MAX_CARS * 4);
+  lightMesh.name = 'vehicle-lights';
+  lightMesh.frustumCulled = false;
+  lightMesh.count = 0;
+  lightMesh.setColorAt(0, color.setHex(AMBER));
+  group.add(lightMesh);
+  let lightTime = 0;
+  const lightSize = new THREE.Vector3();
+  function drawLights(dt) {
+    lightTime += dt;
+    let n = 0;
+    const put = (car, side, along, up, hex, size) => {
+      const spec = BODY_TYPES[car.body];
+      const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+      position.set(car.x + cos * side + sin * along, car.y + up, car.z - sin * side + cos * along);
+      quaternion.setFromEuler(euler.set(car.pitch, car.heading, 0));
+      lightSize.set(size, size * 0.7, size);
+      matrix.compose(position, quaternion, lightSize);
+      lightMesh.setMatrixAt(n, matrix);
+      lightMesh.setColorAt(n, color.setHex(hex));
+      n++;
+      return spec;
+    };
+    const blink = Math.floor(lightTime * 1.6) % 2 === 0;
+    for (const car of active) {
+      if (!car.role || n > MAX_CARS * 4 - 4) continue;
+      const spec = BODY_TYPES[car.body], hw = spec.width / 2 - 0.08, hl = spec.length / 2 - 0.04;
+      if ((car.halt > 0 && (car.role === 'delivery' || car.role === 'refuse')) && blink) {
+        for (const [s, a] of [[hw, hl], [-hw, hl], [hw, -hl], [-hw, -hl]]) put(car, s, a, 0.72, AMBER, 0.12);
+      }
+      if (car.role === 'refuse' && Math.floor(lightTime * 3) % 2 === 0) put(car, 0, spec.cabinFront - 0.6, spec.roof + 0.1, AMBER, 0.2);
+      if ((car.role === 'ambulance' || car.role === 'police') && (car.target || car.halt > 0)) {
+        const alt = Math.floor(lightTime * 4) % 2;
+        put(car, alt ? 0.35 : -0.35, spec.cabinFront - 0.8, spec.roof + 0.1, BLUE, 0.22);
+      }
+    }
+    lightMesh.count = n;
+    lightMesh.instanceMatrix.needsUpdate = true;
+    if (lightMesh.instanceColor) lightMesh.instanceColor.needsUpdate = true;
+  }
+
+  // The police come to a bad crash: the nearest ordinary car some way off turns into a patrol car on its way.
+  function callPolice(x, z) {
+    if (active.some((c) => c.role === 'police' && (c.target || c.halt > 0))) return false;
+    let best = null, bestD = Infinity;
+    for (const car of active) {
+      if (car.role || car.parked || car.body === BUS_BODY) continue;
+      const d = Math.hypot(car.x - x, car.z - z);
+      if (d > 70 && d < 450 && d < bestD) { best = car; bestD = d; }
+    }
+    if (!best) return false;
+    best.body = 1; best.colorHex = POLICE_COLOR; best.role = 'police'; best.target = { x, z }; best.arrived = false;
+    return true;
+  }
+
   // A driver boxed in behind the player's car leans on the horn after a moment.
   function honkAt(car, dt) {
     car.honk -= dt;
@@ -451,12 +575,18 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
         continue;
       }
       if (car.shaken > 0) car.shaken -= dt;
-      car.stalled = car.speed < 0.05 && car.shaken <= 0 ? car.stalled + dt : 0;
+      car.stalled = car.speed < 0.05 && car.shaken <= 0 && !(car.halt > 0) ? car.stalled + dt : 0;
       honkAt(car, dt);
+      // Sirens on the way to a call.
+      if (car.target && car.role !== 'refuse' && audio && (car.siren = (car.siren || 0) - dt) <= 0) {
+        car.siren = 2.9;
+        audio.emit('siren', { x: car.x, y: car.y + 2, z: car.z, seed: 3, id: car }, { range: 320 });
+      }
       const unseen = distance > NO_POP_RANGE || (dx * cameraForward.x + dz * cameraForward.z) / (distance || 1) < -0.1;
       if (distance > DESPAWN_RANGE || (car.stalled > 25 && unseen) || !advance(car, dt)) despawn(car);
     }
     draw();
+    drawLights(dt);
     state.activeCount = active.length;
   }
 
@@ -562,6 +692,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     }
     car.body = body;
     car.colorHex = colorHex;
+    car.role = null; car.target = null; car.halt = 0;
     car.x = x;
     car.z = z;
     car.heading = heading;
@@ -580,7 +711,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
 
   console.info(`[traffic] ${network.nodes.length} nodes, ${network.edges.length} lane edges, pool ${MAX_CARS}`);
   return {
-    update, collectBoxes, resolveCollision, state, group, network, nearestCar, takeCar, leaveCar, shake,
+    update, collectBoxes, resolveCollision, state, group, network, nearestCar, takeCar, leaveCar, shake, callPolice,
     setCrowd(crowd) { crowdWalkers = crowd.walkers; }
   };
 }

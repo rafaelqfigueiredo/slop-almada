@@ -273,6 +273,9 @@ async function initApp() {
   const traffic = createTraffic(scene, {
     signals: signalPlan,
     busyness: () => 0.2 + 0.8 * hourDensity(lightingSystem.hour, new Date().getDay()),
+    clock: () => lightingSystem.hour,
+    hospitals: CITY.institutions.filter(([, , , kind]) => kind === 'hospital').map(([x, z]) => ({ x, z })),
+    ecopontos: CITY.recycling.map(([x, z]) => ({ x, z })),
     busStops: busStops.stops,
     onBusStop: (id, bus) => onBusStop?.(id, bus),
     network: roadNetwork, tram, audio: audioSystem,
@@ -407,6 +410,22 @@ async function initApp() {
     audioSystem.emit('airHiss', { x: doorX, y: groundHeight(doorX, doorZ) + 1, z: doorZ, seed: stopId }, { range: 45 });
     crowd.alight(stop.x, stop.z, Math.floor(Math.random() * 3), elapsed, stop.heading + Math.PI);
   };
+  // Voices where people gather: talk at the café tables and the stops, children playing.
+  let chatterTimer = 0;
+  function placeChatter(dt) {
+    if ((chatterTimer -= dt) > 0) return;
+    chatterTimer = 0.6 + Math.random() * 0.9;
+    const me = controllerManager.getActiveEntity().position;
+    const near = crowd.walkers.filter((w) => w.active && w.activity && !w.fall && Math.abs(w.x - me.x) < 30 && Math.abs(w.z - me.z) < 30);
+    if (!near.length) return;
+    const w = near[Math.floor(Math.random() * near.length)];
+    const child = w.person.kind === 'child';
+    const cafe = w.activity.spot?.pose?.hands === 'table';
+    if (!child && !cafe && Math.random() < 0.6) return;
+    audioSystem.emit('talk', { x: w.x, y: groundHeight(w.x, w.z) + 1.4, z: w.z, seed: Math.random() * 1e4, id: w }, {
+      range: 30, voiceSeed: w.person.seed ?? w.x, pitch: child ? 1.55 : 1, intensity: child ? 1.2 : 1
+    });
+  }
   const tramCalls = new Map();
   function updateStops() {
     for (const t of tram.trams) {
@@ -440,6 +459,8 @@ async function initApp() {
       const at = { x: car.position.x, y: car.position.y + 0.6, z: car.position.z, seed: value * 13.7, id: car };
       if (kind === 'crash') {
         driveGames.crash(value);
+        // A bad crash brings the police.
+        if (value > 9) traffic.callPolice(car.position.x, car.position.z);
         if (value > 2) traffic.shake(car.position.x, car.position.z);
         audioSystem.emit('crash', at, { range: 60, intensity: Math.min(1, value / 10), severity: Math.min(1, value / 12) });
       } else if (kind === 'land') {
@@ -1245,6 +1266,7 @@ async function initApp() {
     ferries.update(dt);
     updateStops();
     followLisbonClock(dt);
+    placeChatter(dt);
     cityLife.update(dt, lightingSystem.hour, controllerManager.getActiveEntity().position, windNow());
     signalPlan.tick(dt);
     signalHeads.update(signalPlan.time);

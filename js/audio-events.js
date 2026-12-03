@@ -538,7 +538,7 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
   } else if (kind === 'talk') {
     const identity = randomSource(finite(options.voiceSeed, finite(options.seed, 1)));
     const voice = resources.syllables[Math.floor(identity() * resources.syllables.length)];
-    const pitch = 0.95 + identity() * 0.1;
+    const pitch = (0.95 + identity() * 0.1) * finite(options.pitch, 1);
     const count = random() < 0.65 ? 2 : 1;
     let when = start;
     let variant = Math.floor(random() * voice.length);
