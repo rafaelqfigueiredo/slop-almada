@@ -20,6 +20,8 @@ Then open http://localhost:8000.
 - Driving: walk up to any car, parked or moving in traffic, and press F (or the Drive button, or gamepad X) to take it.
   W accelerates, S brakes and then reverses, A and D steer, Space is the handbrake, and F gets out.
   A car taken from traffic stays where you leave it until you move far away.
+- While driving: G sounds the horn (gamepad B), J starts or quits a taxi job, and K opens the time trials.
+  The panel at the bottom left shows the speed, the drift score and the current job, with an arrow toward its beacon.
 - Touch: on-screen stick and jump button.
 - Gamepad: left stick walks, button A jumps, button Y cycles the camera.
 - Keys 1 to 3 or V change camera, N toggles sound, H hides the HUD.
@@ -38,6 +40,20 @@ The sitelink counts are fetched once at bake time from the Wikidata API and comm
 
 The shop signs and awnings carry the real names of the OpenStreetMap shops, cafes, restaurants and services in `js/shop-geodata.js`.
 Each name goes to the nearest storefront of the building it lies in (`js/shop-assignment.js`), long names are shortened or wrapped to fit (`js/name-fit.js`), and storefronts without a real name keep a generic sign.
+
+## Things to do behind the wheel
+
+`js/drive-games.js` holds the driving games, as plain state that `js/main.js` feeds the car every frame.
+Every popular place is moved onto the nearest traffic lane, and places no lane reaches are left out.
+
+- Taxi jobs: drive to the yellow beacon and stop to pick up the passenger, then stop at the green beacon before the meter runs out.
+  The fare grows with the distance, the tip with the time to spare, and every crash with a passenger aboard cuts the tip.
+- Time trials: four fixed routes between popular places, finished at the pink beacon.
+  The clock starts when the car first moves.
+- Drift score: sliding sideways at speed builds a combo, which banks after a moment of grip and is lost in a crash.
+
+Moving cars you crash into stop and honk.
+The best drift, the best time on each route and the taxi earnings are kept in the browser's local storage.
 
 ## The ground
 

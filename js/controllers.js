@@ -380,6 +380,15 @@ class PlayerController {
     this.driving.onModeChange?.('drive');
   }
 
+  // Puts the driven car, at rest, at the start of a time trial (drive-games.js).
+  placeCar(x, z, heading) {
+    if (this.mode !== 'drive') return false;
+    const car = this.car;
+    this.resetInput();
+    this.startDriving(car.bodyIndex, car.paintMaterial.color.getHex(), x, z, heading, 0);
+    return true;
+  }
+
   // Steps out beside the car and leaves it resting where it stands: back in the parked fleet, or
   // standing in traffic's pool when it was taken from traffic.
   exitCar() {

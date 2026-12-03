@@ -35,6 +35,7 @@ import { buildRoadNetwork } from './traffic-lanes.js';
 import { buildParkedCars } from './parked-cars.js';
 import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
+import { createDriveGames } from './drive-games.js';
 import { SHOPS } from './shop-geodata.js';
 import { groundHeight, isWater, isWalkable } from './terrain.js';
 
@@ -215,6 +216,8 @@ async function initApp() {
     onEvent: (kind, value, car) => {
       const at = { x: car.position.x, y: car.position.y + 0.6, z: car.position.z, seed: value * 13.7, id: car };
       if (kind === 'crash') {
+        driveGames.crash(value);
+        if (value > 2) traffic.shake(car.position.x, car.position.z);
         audioSystem.emit('crash', at, { range: 60, intensity: Math.min(1, value / 10), severity: Math.min(1, value / 12) });
       } else if (kind === 'land') {
         audioSystem.emit('crash', at, { range: 40, intensity: Math.min(0.6, 0.15 + value * 0.03), severity: 0.2 });
@@ -328,7 +331,7 @@ async function initApp() {
   const elFps = document.getElementById('hud-fps');
   const elCamera = document.getElementById('hud-active-camera');
   const elControlsHint = document.getElementById('hud-controls-hint');
-  const gamepadControls = new GamepadControls(controllerManager, cameraSystem, { onCycleCamera: cycleCamera });
+  const gamepadControls = new GamepadControls(controllerManager, cameraSystem, { onCycleCamera: cycleCamera, onHorn: () => honk() });
 
   const CONTROL_HINTS = {
     walk: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit'], [['M'], 'Map'], [['T'], 'Travel']],
@@ -598,6 +601,18 @@ async function initApp() {
       case 'KeyN':
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) audioSystem.setEnabled(!audioSystem.enabled);
         break;
+      case 'KeyG':
+        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) honk();
+        break;
+      case 'KeyJ':
+        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && loadingDone()) toggleTaxi();
+        break;
+      case 'KeyK':
+        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && loadingDone()) toggleTrials();
+        break;
+      case 'Escape':
+        if (driveTrials && !driveTrials.hidden) toggleTrials(false);
+        break;
     }
   });
 
@@ -606,8 +621,211 @@ async function initApp() {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
+  // Driving games (drive-games.js): taxi jobs and time trials between the popular places, a drift
+  // score and a speedometer, shown bottom-left while driving, with a beacon over the target.
+  function snapToLane(x, z) {
+    for (let radius = 0; radius <= 160; radius += 20) {
+      const rays = radius ? 12 : 1;
+      let best = null;
+      for (let i = 0; i < rays; i++) {
+        const a = (i / rays) * Math.PI * 2;
+        const px = x + Math.cos(a) * radius, pz = z + Math.sin(a) * radius;
+        const hit = roadNetwork.nearestEdge(px, pz, 40);
+        if (!hit || hit.edge.escape) continue;
+        const node = roadNetwork.nodes[hit.edge.from];
+        const lx = node.x + hit.edge.dx * hit.s - hit.edge.dz * hit.edge.offset;
+        const lz = node.z + hit.edge.dz * hit.s + hit.edge.dx * hit.edge.offset;
+        const d = Math.hypot(lx - x, lz - z);
+        if (!best || d < best.d) best = { x: lx, z: lz, heading: Math.atan2(hit.edge.dx, hit.edge.dz), d };
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  let storage = null;
+  try { storage = window.localStorage; } catch { /* storage blocked: scores last for the visit */ }
+  const driveGames = createDriveGames({ places: PLACES, snap: snapToLane, storage });
+
+  const driveHud = document.getElementById('drive-hud');
+  const driveSpeed = document.getElementById('drive-speed');
+  const driveDrift = document.getElementById('drive-drift');
+  const driveMission = document.getElementById('drive-mission');
+  const driveArrow = document.getElementById('drive-arrow');
+  const driveMissionTitle = document.getElementById('drive-mission-title');
+  const driveMissionDetail = document.getElementById('drive-mission-detail');
+  const driveMissionClock = document.getElementById('drive-mission-clock');
+  const driveMissionDistance = document.getElementById('drive-mission-distance');
+  const driveTrials = document.getElementById('drive-trials');
+  const driveTrialsList = document.getElementById('drive-trials-list');
+  const driveTaxiBtn = document.getElementById('drive-taxi');
+  const driveTrialsBtn = document.getElementById('drive-trials-btn');
+
+  // A tall glowing column over the target, seen over the rooftops; kept in the scene (far below
+  // the ground when idle) so its shader compiles behind the loading screen.
+  const BEACON_COLORS = { pickup: 0xffc21a, dropoff: 0x5ee08f, trial: 0xff5d8f };
+  const beaconGeometry = new THREE.CylinderGeometry(4.5, 4.5, 70, 32, 1, true);
+  beaconGeometry.translate(0, 35, 0);
+  const beaconMaterial = new THREE.MeshBasicNodeMaterial({
+    color: BEACON_COLORS.pickup, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide
+  });
+  const beacon = new THREE.Mesh(beaconGeometry, beaconMaterial);
+  beacon.name = 'MissionBeacon';
+  beacon.renderOrder = 997;
+  beacon.frustumCulled = false; // moves around the map: keep it out of the static culling chunks
+  beacon.position.set(0, -1000, 0);
+  scene.add(beacon);
+  beacon.updateMatrixWorld(); // the scene does not update matrices on its own (matrixWorldAutoUpdate)
+
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  const driving = () => controllerManager.mode === 'drive';
+
+  function honk() {
+    if (!driving() || !loadingDone()) return;
+    const car = controllerManager.car;
+    audioSystem.emit('horn', { x: car.position.x, y: car.position.y + 0.8, z: car.position.z, seed: 3.1, id: car }, { range: 80, intensity: 1 });
+  }
+
+  function toggleTaxi() {
+    if (driveGames.mission?.kind === 'taxi') {
+      driveGames.cancel();
+      return;
+    }
+    if (!driving()) {
+      showToast('Get in a car first: walk up to one and press F');
+      return;
+    }
+    toggleTrials(false);
+    const p = controllerManager.car.position;
+    if (!driveGames.startTaxi(p.x, p.z)) showToast('No fares around right now');
+  }
+
+  function renderTrials() {
+    driveTrialsList.replaceChildren(...driveGames.trials.map((trial) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'drive-trial';
+      const name = document.createElement('span');
+      name.textContent = trial.name;
+      const best = document.createElement('span');
+      best.className = 'drive-trial-best';
+      best.textContent = trial.best ? `Best ${formatClock(trial.best)}` : 'No time yet';
+      button.append(name, best);
+      button.title = `${trial.from} to ${trial.to}`;
+      button.addEventListener('click', () => startTrial(trial.id));
+      return button;
+    }));
+    if (driveGames.mission?.kind === 'trial') {
+      const quit = document.createElement('button');
+      quit.type = 'button';
+      quit.className = 'drive-trial';
+      quit.textContent = 'Quit this trial';
+      quit.addEventListener('click', () => { driveGames.cancel(); toggleTrials(false); });
+      driveTrialsList.append(quit);
+    }
+  }
+
+  function toggleTrials(open = driveTrials.hidden) {
+    if (open && !driving()) {
+      showToast('Get in a car first: walk up to one and press F');
+      return;
+    }
+    if (open) renderTrials();
+    driveTrials.hidden = !open;
+    driveTrialsBtn.setAttribute('aria-expanded', String(open));
+    if (open) driveTrialsList.querySelector('button')?.focus({ preventScroll: true });
+    else if (driveTrials.contains(document.activeElement)) document.activeElement.blur();
+  }
+
+  async function startTrial(id) {
+    toggleTrials(false);
+    if (driveGames.mission?.kind === 'taxi') driveGames.cancel();
+    const start = driveGames.startTrial(id);
+    if (!start || travelling) return;
+    travelling = true;
+    travelFade.classList.remove('is-slow');
+    travelFade.classList.add('is-dark');
+    await wait(300);
+    controllerManager.placeCar(start.x, start.z, start.heading);
+    cameraSystem.setCameraPreset(cameraSystem.activePresetId, true);
+    await nextFrames(3);
+    travelFade.classList.add('is-slow');
+    travelFade.classList.remove('is-dark');
+    await wait(400);
+    travelling = false;
+  }
+
+  function formatClock(seconds) {
+    const m = Math.floor(seconds / 60), s = seconds - m * 60;
+    return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+  }
+
+  driveTaxiBtn.addEventListener('click', () => toggleTaxi());
+  driveTrialsBtn.addEventListener('click', () => toggleTrials());
+
+  const cameraDir = new THREE.Vector3();
+  const driveState = { driving: false, x: 0, z: 0, speed: 0, slip: 0, grounded: true };
+  let shownResult = null;
+  let shownTarget = null;
+  function updateDriveGames(dt) {
+    const car = controllerManager.car;
+    const isDriving = driving();
+    const state = driveState;
+    state.driving = isDriving;
+    state.x = car.position.x;
+    state.z = car.position.z;
+    state.speed = car.speed;
+    state.slip = car.slip;
+    state.grounded = car.grounded;
+    driveGames.update(dt, state);
+    const hud = driveGames.hud(state);
+    if (hud.result && hud.result !== shownResult) showToast(hud.result.detail ? `${hud.result.title} · ${hud.result.detail}` : hud.result.title);
+    shownResult = hud.result;
+
+    if (driveHud.hidden === isDriving) driveHud.hidden = !isDriving;
+    if (!isDriving && !driveTrials.hidden) toggleTrials(false);
+
+    const target = hud.mission?.target ?? null;
+    if (target !== shownTarget) {
+      shownTarget = target;
+      if (target) {
+        const kind = hud.mission.kind === 'trial' ? 'trial' : driveGames.mission.stage;
+        beaconMaterial.color.setHex(BEACON_COLORS[kind]);
+        driveArrow.style.fill = `#${BEACON_COLORS[kind].toString(16).padStart(6, '0')}`;
+        beacon.position.set(target.x, groundHeight(target.x, target.z) - 1, target.z);
+        mapView.setWaypoint(target);
+      } else {
+        beacon.position.y = -1000;
+        mapView.setWaypoint(null);
+      }
+    }
+    if (target) beacon.scale.set(1 + Math.sin(elapsed * 3) * 0.06, 1, 1 + Math.sin(elapsed * 3) * 0.06);
+    beacon.updateMatrixWorld();
+    if (!isDriving) return;
+
+    setText(driveSpeed, String(hud.speedKmh));
+    driveDrift.classList.toggle('is-live', !!hud.drift && !hud.drift.banked);
+    driveDrift.classList.toggle('is-banked', !!hud.drift?.banked);
+    setText(driveDrift, hud.drift ? `${hud.drift.banked ? '+' : 'Drift '}${hud.drift.combo}` : hud.driftBest ? `Best drift ${hud.driftBest}` : 'Space to drift');
+    driveTaxiBtn.classList.toggle('is-active', hud.mission?.kind === 'taxi');
+    driveTrialsBtn.classList.toggle('is-active', hud.mission?.kind === 'trial');
+    driveTaxiBtn.firstChild.textContent = hud.mission?.kind === 'taxi' ? 'Quit job' : 'Taxi job';
+
+    if (driveMission.hidden === !!hud.mission) driveMission.hidden = !hud.mission;
+    if (!hud.mission) return;
+    const m = hud.mission;
+    setText(driveMissionTitle, m.title);
+    setText(driveMissionDetail, m.best ? `${m.detail} · best ${m.best}` : m.detail);
+    setText(driveMissionClock, m.clock ?? '');
+    driveMissionClock.classList.toggle('is-urgent', m.urgent);
+    setText(driveMissionDistance, m.distance >= 1000 ? `${(m.distance / 1000).toFixed(1)} km` : `${m.distance} m`);
+    // Arrow: the target's bearing relative to where the camera looks.
+    cameraSystem.camera.getWorldDirection(cameraDir);
+    const bearing = Math.atan2(target.x - car.position.x, target.z - car.position.z) - Math.atan2(cameraDir.x, cameraDir.z);
+    driveArrow.style.transform = `rotate(${(-bearing * 180) / Math.PI}deg)`;
+  }
+
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES };
+  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon };
 
   renderControlHints();
   selectCamera('chase', true);
@@ -724,6 +942,7 @@ async function initApp() {
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
     controllerManager.update(dt);
+    if (warmedUp) updateDriveGames(dt);
     refreshControlHints();
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);

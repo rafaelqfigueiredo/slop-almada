@@ -73,7 +73,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   const cars = Array.from({ length: MAX_CARS }, () => ({
     active: false, parked: false, edge: null, s: 0, speed: 0,
     transition: null, claim: null, body: 0, colorHex: 0xffffff,
-    x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0
+    x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0, shaken: 0
   }));
   const idle = [...cars];
   const active = [];
@@ -179,6 +179,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
   }
 
   function targetSpeed(car, dt) {
+    if (car.shaken > 0) return 0;
     const edge = car.edge;
     const body = bodies[car.body];
     let vMax = edge.speed * (edge.escape ? 0.6 : 1);
@@ -328,6 +329,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     car.waited = 0;
     car.stalled = 0;
     car.honk = 0;
+    car.shaken = 0;
     car.claim = null;
     car.parked = false;
     place(car, hit.edge, s);
@@ -401,7 +403,8 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
         if (distance > DESPAWN_RANGE) despawn(car);
         continue;
       }
-      car.stalled = car.speed < 0.05 ? car.stalled + dt : 0;
+      if (car.shaken > 0) car.shaken -= dt;
+      car.stalled = car.speed < 0.05 && car.shaken <= 0 ? car.stalled + dt : 0;
       honkAt(car, dt);
       const unseen = distance > NO_POP_RANGE || (dx * cameraForward.x + dz * cameraForward.z) / (distance || 1) < -0.1;
       if (distance > DESPAWN_RANGE || (car.stalled > 25 && unseen) || !advance(car, dt)) despawn(car);
@@ -470,6 +473,22 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     return best;
   }
 
+  // The player's car hit something here: the moving car it hit stops dead and its driver lays on the horn.
+  function shake(x, z, range = 7) {
+    let hit = null, best = range;
+    for (const car of active) {
+      if (car.parked) continue;
+      const d = Math.hypot(car.x - x, car.z - z);
+      if (d < best) { hit = car; best = d; }
+    }
+    if (!hit) return null;
+    hit.shaken = 2.5 + random() * 1.5;
+    hit.speed = 0;
+    hit.honk = 1.2;
+    audio?.emit('horn', { x: hit.x, y: hit.y + 0.8, z: hit.z, seed: hit.x * 7 + hit.z, id: hit }, { range: 70, intensity: 1 });
+    return hit;
+  }
+
   // Takes a car out of traffic for the player: its look and its motion, which the player's car carries on.
   function takeCar(car) {
     if (!car?.active) return null;
@@ -503,7 +522,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     car.edge = null;
     car.transition = null;
     car.claim = null;
-    car.waited = car.stalled = car.honk = 0;
+    car.waited = car.stalled = car.honk = car.shaken = 0;
     car.parked = true;
     car.active = true;
     pose(car);
@@ -514,7 +533,7 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
 
   console.info(`[traffic] ${network.nodes.length} nodes, ${network.edges.length} lane edges, pool ${MAX_CARS}`);
   return {
-    update, collectBoxes, resolveCollision, state, group, network, nearestCar, takeCar, leaveCar,
+    update, collectBoxes, resolveCollision, state, group, network, nearestCar, takeCar, leaveCar, shake,
     setCrowd(crowd) { crowdWalkers = crowd.walkers; }
   };
 }

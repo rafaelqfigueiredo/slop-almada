@@ -111,7 +111,7 @@ class GamepadControls {
     const edge = (i) => pressed[i] && !this.previousButtons[i] && !this.suppressedButtons[i];
     const held = (i) => pressed[i] && !this.suppressedButtons[i];
     // Capture edges before callbacks: changing the camera may synchronously call reset().
-    const cycleCamera = edge(3), recenter = edge(11);
+    const cycleCamera = edge(3), recenter = edge(11), horn = edge(1);
     this.previousButtons = pressed;
 
     const target = document.activeElement;
@@ -131,6 +131,7 @@ class GamepadControls {
     if (cycleCamera) this.callbacks.onCycleCamera?.(1);
     if (revision !== this.revision) return;
     if (recenter) this.camera.resetOrbit();
+    if (horn) this.callbacks.onHorn?.();
 
     const movement = stick(pad, 0);
     const look = stick(pad, 2);

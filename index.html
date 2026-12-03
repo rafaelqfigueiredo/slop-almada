@@ -27,6 +27,7 @@
   <link rel="modulepreload" href="./js/sky-params.js" />
   <link rel="modulepreload" href="./js/rain-audio.js" />
   <link rel="modulepreload" href="./js/drive-audio.js" />
+  <link rel="modulepreload" href="./js/drive-games.js" />
   <link rel="modulepreload" href="./js/sky-model.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
   <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
@@ -217,6 +218,33 @@
   <footer class="hud hud-bottom-center">
     <div id="hud-controls-hint" class="controls-hint"></div>
   </footer>
+
+  <!-- Bottom-Left: Driving (speed, drift score, taxi jobs and time trials) -->
+  <section id="drive-hud" class="hud hud-bottom-left drive-hud" aria-label="Driving" hidden>
+    <div id="drive-mission" class="panel drive-mission" role="status" aria-live="polite" hidden>
+      <svg id="drive-arrow" class="drive-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 18-7.5-4.2-7.5 4.2z"/></svg>
+      <div class="drive-mission-text">
+        <div id="drive-mission-title" class="drive-mission-title"></div>
+        <div id="drive-mission-detail" class="drive-mission-detail"></div>
+      </div>
+      <div class="drive-mission-side">
+        <div id="drive-mission-clock" class="drive-mission-clock"></div>
+        <div id="drive-mission-distance" class="drive-mission-distance"></div>
+      </div>
+    </div>
+    <div id="drive-trials" class="panel drive-trials" hidden>
+      <div class="pop-title">Time trials</div>
+      <div id="drive-trials-list" class="drive-trials-list"></div>
+    </div>
+    <div class="panel drive-meter">
+      <div class="drive-speed"><span id="drive-speed">0</span><small>km/h</small></div>
+      <div id="drive-drift" class="drive-drift"></div>
+      <div class="drive-actions">
+        <button id="drive-taxi" class="tool-btn" type="button" title="Start a taxi job [J]">Taxi job<kbd>J</kbd></button>
+        <button id="drive-trials-btn" class="tool-btn" type="button" title="Time trials [K]" aria-expanded="false" aria-controls="drive-trials">Time trials<kbd>K</kbd></button>
+      </div>
+    </div>
+  </section>
 
   <!-- Bottom-Right: Camera Switcher -->
   <div class="hud hud-bottom-right">
