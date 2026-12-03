@@ -50,7 +50,7 @@ const ACTIVITY_ATTEMPTS = 6;
 const ACTIVITY_RANGE = 120;
 const BOARD_TIMEOUT = 9;
 
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null, activities = null, clock: hourOf = () => 13 }) {
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null, activities = null, clock: hourOf = () => 13, crossings = [], crossingClear = null }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -77,6 +77,25 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   const separation = new Map();
 
   const walkable = (x, z) => isWalkable(x, z) && field.clearance(x, z) >= MIN_CLEARANCE;
+
+  // The mapped crossings along each road edge (both directions), as distances along it: walkers may step across
+  // there, after a gap in the traffic or, at a signalled junction, on the cars' red (crossingClear).
+  const CROSS_CHANCE = 0.45;
+  for (const node of network.nodes) {
+    for (const edge of node.edges) {
+      if (edge.pedestrian) continue;
+      const a = network.nodes[edge.from];
+      for (const [x, z, kind] of crossings) {
+        if (kind === 'no') continue;
+        if (Math.abs(x - a.x) > edge.length + 3 || Math.abs(z - a.z) > edge.length + 3) continue;
+        // Crossings are nodes of the road: usually at an edge's end, sometimes along it.
+        const t = (x - a.x) * edge.dx + (z - a.z) * edge.dz;
+        if (t < -0.5 || t > edge.length + 0.5) continue;
+        if (Math.abs((x - a.x) * -edge.dz + (z - a.z) * edge.dx) > 2.5) continue;
+        (edge.crossings || (edge.crossings = [])).push(Math.max(0.2, Math.min(edge.length - 0.2, t)));
+      }
+    }
+  }
 
   function offsetLadder(edge, person) {
     const half = edge.width / 2;
@@ -378,6 +397,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
   function despawn(walker) {
     endActivity(walker, false);
+    walker.crossing = null;
     walker.fall = null;
     walker.active = false;
     walker.drawn = false;
@@ -436,7 +456,38 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     walker.z += box.fz * sign * step;
   }
 
+  // Crossing the road: wait at the kerb until it is clear, then walk straight over to the other pavement.
+  function stepCrossing(walker, dt) {
+    const c = walker.crossing;
+    c.time += dt;
+    const dx = c.x1 - walker.x, dz = c.z1 - walker.z, d = Math.hypot(dx, dz);
+    if (c.phase === 'wait') {
+      walker.heading = Math.atan2(c.x1 - c.x0, c.z1 - c.z0);
+      walker.speed = 0;
+      let clear = !crossingClear || crossingClear(c.x0, c.z0, walker.edge.dx, walker.edge.dz);
+      for (let k = 1; clear && k <= 4; k++) {
+        const px = c.x0 + (c.x1 - c.x0) * k / 5, pz = c.z0 + (c.z1 - c.z0) * k / 5;
+        for (const [ox, oz] of [[0, 0], [walker.edge.dx * 7, walker.edge.dz * 7], [-walker.edge.dx * 7, -walker.edge.dz * 7]]) {
+          if (vehicleBoxAt(px + ox, pz + oz)) { clear = false; break; }
+        }
+      }
+      if (clear || c.time > 70) c.phase = 'go';
+      return true;
+    }
+    if (d < 0.25) {
+      walker.offset = -walker.offset;
+      walker.crossing = null;
+      return true;
+    }
+    const step = Math.min(d, walker.person.speed * 1.1 * dt);
+    walker.x += dx / d * step;
+    walker.z += dz / d * step;
+    walker.heading = Math.atan2(dx, dz);
+    return true;
+  }
+
   function steer(walker, dt) {
+    if (walker.crossing) return stepCrossing(walker, dt);
     const target = pathPoint(walker, walker.s, probe);
     let hold = walker.pauseLeft > 0;
 
@@ -461,7 +512,22 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const lag = Math.hypot(target.x - walker.x, target.z - walker.z);
     if (!hold) {
       walker.speed += (person.speed - walker.speed) * Math.min(1, dt * 2.2);
+      const before = walker.s;
       if (lag < 1.5) walker.s += walker.speed * dt;
+      // Passing a mapped crossing: now and then step across to the other side.
+      const crossingsHere = walker.edge.crossings;
+      if (crossingsHere && walker.offset && !walker.edge.pedestrian) {
+        for (const at of crossingsHere) {
+          if (at <= before || at > walker.s || random() > CROSS_CHANCE) continue;
+          const a = network.nodes[walker.edge.from];
+          const nx = walker.edge.dz, nz = -walker.edge.dx;
+          const cx = a.x + walker.edge.dx * at, cz = a.z + walker.edge.dz * at;
+          walker.s = at;
+          walker.crossing = { phase: 'wait', time: 0, x0: cx + nx * walker.offset, z0: cz + nz * walker.offset, x1: cx - nx * walker.offset, z1: cz - nz * walker.offset };
+          walker.x = walker.crossing.x0; walker.z = walker.crossing.z0;
+          return true;
+        }
+      }
       const chase = Math.min(lag, Math.max(walker.speed * 1.6, 0.5) * dt * 1.5);
       if (lag > 1e-4) {
         walker.x += (target.x - walker.x) / lag * chase;
@@ -631,6 +697,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     ragdoll.wake();
     walker.fall = walker.fall || { mode: '', time: 0, lie: 0, start: 0, x: 0, z: 0, yaw: 0, ground: 0, rise: null, pose: null };
     endActivity(walker, false);
+    walker.crossing = null;
     walker.fall.mode = 'tumble';
     walker.fall.time = 0;
     walker.fall.lie = 0;
@@ -747,7 +814,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
         if (!stepActivity(walker, dt)) { despawn(walker); continue; }
       } else {
         if (!steer(walker, dt)) { despawn(walker); continue; }
-        if (distance < DRAW_RANGE) keepOnWalkableGround(walker, previous, dt);
+        if (distance < DRAW_RANGE && !walker.crossing) keepOnWalkableGround(walker, previous, dt);
       }
 
       const toX = walker.x - cx, toZ = walker.z - cz;

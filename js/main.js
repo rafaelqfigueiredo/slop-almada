@@ -280,6 +280,14 @@ async function initApp() {
     streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
     shops: SHOPS, places: PLACES, tram, traffic,
     clock: () => lightingSystem.hour,
+    // Walkers cross at the mapped crossings; near a signalled junction only while the cars along the road have red.
+    crossings: CITY.crossings,
+    crossingClear: (x, z, dx, dz) => {
+      const node = signalPlan.nodes.find((n) => Math.abs(n.x - x) < 30 && Math.abs(n.z - z) < 30);
+      if (!node) return true;
+      const along = signalPlan.arriving.get(node.signal.id).filter((e) => Math.abs(e.dx * dx + e.dz * dz) > 0.7);
+      return along.every((e) => signalPlan.phase(e, signalPlan.time) === 'red');
+    },
     avoid: (x, z) => tramCorridor.contains(x, z, 0.4),
     pavement: pavementWidth,
     knockdown: {
