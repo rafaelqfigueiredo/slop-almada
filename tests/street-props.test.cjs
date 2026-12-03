@@ -12,31 +12,31 @@ const { planStreetProps, KINDS } = loadModule(readFileSync(join(__dirname, '../j
 
 const road = (width, walk, length = 600) => ({ street: { width, points: [[0, 0], [length, 0]] }, half: width / 2, walk });
 
-test('bins line both pavements at the kerb, ecopontos only where the pavement is wide enough', () => {
-  const narrow = planStreetProps({ roads: [road(6, 1.6)], ok: () => true });
-  const wide = planStreetProps({ roads: [road(9, 2.1)], ok: () => true });
-  const kinds = (plan) => plan.reduce((n, p) => ({ ...n, [p.kind]: (n[p.kind] || 0) + 1 }), {});
-  assert.ok(kinds(narrow).bin >= 20, `${kinds(narrow).bin} bins on 2 x 600 m`);
-  assert.equal(kinds(narrow).ecoBlue, undefined, 'no ecopontos on a 1.6 m pavement');
-  const w = kinds(wide);
-  assert.ok(w.ecoBlue >= 2 && w.ecoBlue === w.ecoYellow && w.ecoYellow === w.ecoGreen, 'the three bells come together');
-  assert.equal(w.container, w.ecoBlue * 2, 'two waste containers per ecoponto');
-  for (const p of wide) {
-    const off = Math.abs(p.z);
-    assert.ok(off > 4.5 && off < 4.5 + 2.1, `${p.kind} stands on the pavement (${off.toFixed(2)} m from the axis)`);
-  }
+test('bins line both pavements at the kerb', () => {
+  const plan = planStreetProps({ roads: [road(6, 1.6)], ok: () => true });
+  const bins = plan.filter((p) => p.kind === 'bin');
+  assert.ok(bins.length >= 20, `${bins.length} bins on 2 x 600 m`);
+  assert.equal(plan.filter((p) => p.kind === 'ecoBlue').length, 0, 'no ecopontos where none is mapped');
+  for (const p of bins) assert.ok(Math.abs(Math.abs(p.z) - 3.45) < 1e-6, 'at the kerb');
 });
 
 test('nothing goes where the spot is not clear, and roads without pavements get none', () => {
-  assert.equal(planStreetProps({ roads: [road(9, 2.1)], ok: () => false }).length, 0);
+  assert.equal(planStreetProps({ roads: [road(9, 2.1)], recycling: [[100, 6]], ok: () => false }).length, 0);
   assert.equal(planStreetProps({ roads: [road(4, 0)], ok: () => true }).length, 0);
 });
 
-test('an ecoponto is placed whole or not at all', () => {
-  const plan = planStreetProps({ roads: [road(9, 2.1)], ok: (x) => x < 300 || x > 330 });
+test('mapped ecopontos stand at their spot, along the road, lids to it, whole or not at all', () => {
+  const plan = planStreetProps({ roads: [road(9, 2.1)], recycling: [[100, 5.5], [300, -6]], ok: (x) => x < 290 || x > 320 });
   const n = (k) => plan.filter((p) => p.kind === k).length;
-  assert.equal(n('ecoBlue'), n('pilhao'));
-  assert.equal(n('container'), 2 * n('ecoGreen'));
+  assert.equal(n('ecoBlue'), 1, 'the blocked one is left out');
+  assert.equal(n('ecoBlue'), n('ecoYellow'));
+  assert.equal(n('ecoGreen'), n('pilhao'));
+  const yellow = plan.find((p) => p.kind === 'ecoYellow');
+  assert.equal(yellow.x, 100);
+  assert.equal(yellow.z, 5.5);
+  assert.ok(Math.cos(yellow.heading) < -0.99, 'faces the road (toward -z)');
+  assert.equal(plan.realEcopontos, 1);
+  assert.ok(!plan.some((p) => p.kind === 'bin' && Math.abs(p.x - 100) < 3 && Math.abs(p.z - 5.5) < 1.6), 'no bin in the ecoponto');
   assert.ok(KINDS.container.mass > KINDS.bin.mass);
 });
 

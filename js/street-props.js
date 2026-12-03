@@ -12,8 +12,6 @@ import { mulberry32 } from './random.js';
 // createStreetProps.
 
 const BIN_SPACING = 46;
-const ECOPONTO_SPACING = 230;
-const ECOPONTO_MIN_WALK = 2.0;
 const PEDESTRIAN_BIN_SPACING = 38;
 const PROP_CELL = 12;
 const GRAVITY = 9.81;
@@ -27,7 +25,9 @@ const KINDS = {
   ecoGreen: { radius: 0.72, half: 0.8, mass: 120 },
   pilhao: { radius: 0.2, half: 0.5, mass: 12 },
   container: { radius: 0.7, half: 0.6, mass: 70 },
-  bench: { radius: 0.75, half: 0.4, mass: 45 }
+  bench: { radius: 0.75, half: 0.4, mass: 45 },
+  cafeTable: { radius: 0.8, half: 0.4, mass: 25 },
+  parasol: { radius: 0.25, half: 1.2, mass: 14 }
 };
 const PARK_BENCH_SPACING = 24;
 const STREET_BENCH_SPACING = 70;
@@ -36,7 +36,7 @@ const STREET_BENCH_SPACING = 70;
 // streets, parkPaths: the paths through parks and gardens, benches: surveyed benches as
 // [x, z, heading] (the way the sitter faces). ok(x, z, radius): the spot is on open, walkable ground
 // clear of buildings.
-function planStreetProps({ roads, pedestrianStreets = [], parkPaths = [], benches = [], ok, seed = 20261203 }) {
+function planStreetProps({ roads, pedestrianStreets = [], parkPaths = [], benches = [], recycling = [], esplanadas = [], ok, seed = 20261203 }) {
   const random = mulberry32(seed);
   const props = [];
   const along = (points, spacing, start, visit) => {
@@ -64,19 +64,71 @@ function planStreetProps({ roads, pedestrianStreets = [], parkPaths = [], benche
         const nx = -tz * side, nz = tx * side, off = half + 0.45;
         place('bin', x + nx * off, z + nz * off, Math.atan2(nx, nz));
       });
-      if (walk < ECOPONTO_MIN_WALK) continue;
-      // An ecoponto now and then: the three bells in a row along the pavement, the pilhão and
-      // two waste containers beside them, lids to the road.
-      along(street.points, ECOPONTO_SPACING, 40 + random() * ECOPONTO_SPACING, (x, z, tx, tz) => {
-        const nx = -tz * side, nz = tx * side, off = half + walk * 0.5;
-        const heading = Math.atan2(-nx, -nz);
-        const row = [['ecoBlue', -1.7], ['ecoYellow', 0], ['ecoGreen', 1.7], ['pilhao', 2.85], ['container', 4.2], ['container', 5.7]];
-        const spots = row.map(([kind, s]) => [kind, x + tx * s + nx * off, z + tz * s + nz * off]);
-        if (!spots.every(([kind, px, pz]) => ok(px, pz, KINDS[kind].radius * 0.9))) return;
-        for (const [kind, px, pz] of spots) props.push({ kind, x: px, z: pz, heading });
-      });
     }
   }
+  // The ecopontos OpenStreetMap maps (amenity=recycling): the three bells in a row along the
+  // nearest road and the pilhão beside them, lids to the road. Where the mapped spot is blocked the
+  // row slides up to 4 m to find room; where there is none, the ecoponto is left out.
+  const ROW = [['ecoBlue', -1.7], ['ecoYellow', 0], ['ecoGreen', 1.7], ['pilhao', 2.85]];
+  const nearestRoad = (x, z) => {
+    let best = null, bestDistance = 40;
+    for (const { street, half } of roads) {
+      const pts = street.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+        const dx = bx - ax, dz = bz - az, lengthSq = dx * dx + dz * dz;
+        if (lengthSq < 1e-6) continue;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq));
+        const px = ax + dx * t, pz = az + dz * t, d = Math.hypot(px - x, pz - z) - half;
+        if (d < bestDistance) { bestDistance = d; const l = Math.sqrt(lengthSq); best = { px, pz, tx: dx / l, tz: dz / l, half }; }
+      }
+    }
+    return best;
+  };
+  let realEcopontos = 0;
+  for (const [x, z] of recycling) {
+    const road = nearestRoad(x, z);
+    let tx = 1, tz = 0, nx = 0, nz = 1;
+    if (road) {
+      tx = road.tx; tz = road.tz;
+      // The normal from the road toward the ecoponto.
+      const side = (x - road.px) * -tz + (z - road.pz) * tx >= 0 ? 1 : -1;
+      nx = -tz * side; nz = tx * side;
+    }
+    const heading = Math.atan2(-nx, -nz);
+    found: for (const shift of [[0, 0], [0, 1], [0, -1], [1.5, 0], [-1.5, 0], [0, 2], [3, 0], [-3, 0], [0, -2], [1.5, 1.5], [-1.5, 1.5], [4, 0], [-4, 0]]) {
+      const cx = x + tx * shift[0] + nx * shift[1], cz = z + tz * shift[0] + nz * shift[1];
+      const spots = ROW.map(([kind, s]) => [kind, cx + tx * s, cz + tz * s]);
+      if (!spots.every(([kind, px, pz]) => ok(px, pz, KINDS[kind].radius * 0.9))) continue;
+      for (const [kind, px, pz] of spots) props.push({ kind, x: px, z: pz, heading });
+      realEcopontos++;
+      break found;
+    }
+  }
+  // Esplanadas: in front of each café OpenStreetMap marks with outdoor seating, tables along its
+  // façade, a parasol between each pair, a second row where the pavement is wide. `esplanadas`
+  // holds the façade spot of each: { x, z } on the wall, (tx, tz) along it, (nx, nz) out of it.
+  let tables = 0;
+  for (const { x, z, tx, tz, nx, nz } of esplanadas) {
+    for (const out of [1.3, 3.0]) {
+      for (const s of [0, 2.2, -2.2, 4.4, -4.4]) {
+        const px = x + tx * s + nx * out, pz = z + tz * s + nz * out;
+        if (props.some((p) => Math.abs(p.x - px) < 1.7 && Math.abs(p.z - pz) < 1.7)) continue;
+        if (!place('cafeTable', px, pz, Math.atan2(tx, tz))) continue;
+        tables++;
+        const qx = px + tx * 1.1, qz = pz + tz * 1.1;
+        if (out < 2 && ok(qx, qz, 0.3)) props.push({ kind: 'parasol', x: qx, z: qz, heading: 0 });
+      }
+    }
+  }
+  props.esplanadaTables = tables;
+  // A bin never stands in an ecoponto.
+  const ecos = props.filter((p) => p.kind !== 'bin' && p.kind !== 'bench');
+  for (let i = props.length - 1; i >= 0; i--) {
+    const p = props[i];
+    if (p.kind === 'bin' && ecos.some((e) => Math.abs(e.x - p.x) < 1.6 && Math.abs(e.z - p.z) < 1.6)) props.splice(i, 1);
+  }
+  props.realEcopontos = realEcopontos;
   // Surveyed benches first, then benches facing the paths through the parks and, now and then, along
   // the pedestrian streets.
   for (const [x, z, heading] of benches) {
@@ -163,6 +215,35 @@ function containerGeometry() {
   ]);
 }
 
+function cafeTableGeometry() {
+  // An esplanada table: a round aluminium top on one leg, and four chairs around it.
+  const parts = [
+    part(new THREE.CylinderGeometry(0.35, 0.35, 0.03, 16), 0xc9ccce, 0, 0.73, 0),
+    part(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 6), 0x6d7174, 0, 0.36, 0),
+    part(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 12), 0x6d7174, 0, 0.01, 0)
+  ];
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + Math.PI / 4, cx = Math.sin(a) * 0.62, cz = Math.cos(a) * 0.62;
+    const chair = [
+      part(new THREE.BoxGeometry(0.42, 0.04, 0.42), 0x3a3d40, 0, 0.45, 0),
+      part(new THREE.BoxGeometry(0.42, 0.4, 0.04), 0x3a3d40, 0, 0.67, 0.2)
+    ];
+    for (const lx of [-0.18, 0.18]) for (const lz of [-0.18, 0.18]) chair.push(part(new THREE.CylinderGeometry(0.015, 0.015, 0.45, 4), 0x6d7174, lx, 0.225, lz));
+    for (const g of chair) parts.push(g.rotateY(a).translate(cx, 0, cz));
+  }
+  return mergeGeometries(parts);
+}
+
+function parasolGeometry() {
+  // A café parasol: a cream canopy on a pole, in a weighted base.
+  return mergeGeometries([
+    part(new THREE.CylinderGeometry(0.25, 0.25, 0.1, 10), 0x55595c, 0, 0.05, 0),
+    part(new THREE.CylinderGeometry(0.025, 0.025, 2.3, 6), 0xd8d4c8, 0, 1.15, 0),
+    part(new THREE.ConeGeometry(1.4, 0.45, 8, 1, true), 0xe9e1cc, 0, 2.35, 0),
+    part(new THREE.CylinderGeometry(1.4, 1.4, 0.12, 8, 1, true), 0xb5482f, 0, 2.08, 0)
+  ]);
+}
+
 function benchGeometry() {
   // A park bench: wooden slats on two cast-iron ends, the sitter facing +z.
   const parts = [];
@@ -177,6 +258,8 @@ function benchGeometry() {
 
 const GEOMETRIES = {
   bench: benchGeometry,
+  cafeTable: cafeTableGeometry,
+  parasol: parasolGeometry,
   bin: binGeometry,
   ecoBlue: () => ecopontoGeometry(0x2160b0),
   ecoYellow: () => ecopontoGeometry(0xf0c21c),

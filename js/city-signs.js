@@ -323,4 +323,32 @@ function buildCitySigns(scene, { streets, buildings, city, groundHeight }) {
   return { group, placed };
 }
 
-export { buildCitySigns };
+// The façade each point faces its street from: for every [x, z, ...] in `points`, the wall of the
+// building at (x, z) with a street in front of it (the nearest such wall, at least 3 m long), as
+// { x, z, tx, tz, nx, nz }: the point on the wall, the direction along it and the outward normal.
+// Points with no such wall near are skipped.
+function facadeSpots(buildings, streets, points) {
+  const walls = wallIndex(buildings);
+  const streetNear = (x, z, range) => streets.some((street) => {
+    const pts = street.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+      if (Math.min(ax, bx) > x + range || Math.max(ax, bx) < x - range || Math.min(az, bz) > z + range || Math.max(az, bz) < z - range) continue;
+      const dx = bx - ax, dz = bz - az, lengthSq = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq));
+      if (Math.hypot(ax + dx * t - x, az + dz * t - z) < range) return true;
+    }
+    return false;
+  });
+  const spots = [];
+  for (const [x, z] of points) {
+    const hit = walls(x, z, 18).find(({ wall: w, s }) => w.length >= 3 &&
+      streetNear(w.ax + w.tx * s + w.nx * 7, w.az + w.tz * s + w.nz * 7, 6));
+    if (!hit) continue;
+    const w = hit.wall;
+    spots.push({ x: w.ax + w.tx * hit.s, z: w.az + w.tz * hit.s, tx: w.tx, tz: w.tz, nx: w.nx, nz: w.nz });
+  }
+  return spots;
+}
+
+export { buildCitySigns, facadeSpots };

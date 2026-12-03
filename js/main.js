@@ -37,7 +37,7 @@ import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
 import { createDriveGames } from './drive-games.js';
 import { buildLandmarks } from './landmarks.js';
-import { buildCitySigns } from './city-signs.js';
+import { buildCitySigns, facadeSpots } from './city-signs.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
@@ -301,6 +301,8 @@ async function initApp() {
   const streetProps = createStreetProps(scene, {
     plan: planStreetProps({
       roads: SIDEWALKS.roads,
+      recycling: CITY.recycling,
+      esplanadas: facadeSpots(REAL_BUILDINGS, STREETS, CITY.esplanadas),
       pedestrianStreets: STREETS.filter((s) => s.pedestrian && !s.steps),
       parkPaths: STREETS.filter((s) => s.pedestrian && !s.steps && inPark(s.points[Math.floor(s.points.length / 2)])),
       benches: BENCHES.map(([x, z, heading]) => [x, z, heading ?? faceNearestPath(x, z)]),
