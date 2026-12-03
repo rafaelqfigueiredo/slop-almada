@@ -23,8 +23,15 @@ const BODY_TYPES = [
   {
     name: 'van', length: 4.6, width: 1.86, belt: 1.02, roof: 1.94,
     cabinBack: -1.95, cabinFront: 0.95, rakeFront: 0.34, rakeBack: 0.04, hoodDrop: 0.06, tailDrop: 0.02, overhang: 0.85
+  },
+  // A city bus: only traffic.js spawns it (BUS_BODY), on the wider streets, calling at the stops.
+  {
+    name: 'bus', length: 11.2, width: 2.5, belt: 1.25, roof: 3.05,
+    cabinBack: -5.5, cabinFront: 5.45, rakeFront: 0.12, rakeBack: 0.02, hoodDrop: 0, tailDrop: 0, overhang: 2.5,
+    topBand: 0.5, destination: true
   }
 ];
+const BUS_BODY = 3;
 
 // Everyday Portuguese kerbside mix: mostly whites, greys and silvers, some dark blues and
 // reds, the odd warm accent. Weights sum to 1.
@@ -113,6 +120,8 @@ function wheel(spec, sideX, z) {
 
 function buildCarGeometries(spec) {
   const paintParts = [bodyShell(spec), roofSlab(spec)];
+  // Buses: painted bodywork above the windows, all round.
+  if (spec.topBand) paintParts.push(box(spec.width * 0.87, spec.topBand, spec.cabinFront - spec.cabinBack - 0.1, 0, spec.roof - spec.topBand / 2, (spec.cabinFront + spec.cabinBack) / 2));
   const glass = greenhouse(spec);
 
   const trimParts = [];
@@ -126,6 +135,8 @@ function buildCarGeometries(spec) {
   trimParts.push(coloured(box(spec.width * 0.96, 0.17, 0.16, 0, 0.44, -nose + 0.04), TRIM_BUMPER));
   trimParts.push(coloured(box(spec.width * 0.42, 0.1, 0.05, 0, spec.belt - spec.hoodDrop - 0.12, nose - 0.08), TRIM_DARK));
   const lampParts = [];
+  // A bus's destination board over the windscreen (lit amber at night with the lamps).
+  if (spec.destination) lampParts.push(coloured(box(spec.width * 0.6, 0.28, 0.04, 0, spec.roof - spec.topBand / 2, spec.cabinFront + 0.0), new THREE.Color(0xf0a020)));
   const lampY = spec.belt - spec.hoodDrop - 0.1;
   for (const x of [spec.width * 0.31, -spec.width * 0.31]) {
     lampParts.push(coloured(box(0.3, 0.11, 0.06, x, lampY, nose - 0.11), HEADLIGHT));
@@ -160,4 +171,4 @@ function createCarMaterials({ lit = false } = {}) {
   };
 }
 
-export { createCarBodies, createCarMaterials, pickCarColor, CAR_PALETTE, BODY_TYPES };
+export { createCarBodies, createCarMaterials, pickCarColor, CAR_PALETTE, BODY_TYPES, BUS_BODY };

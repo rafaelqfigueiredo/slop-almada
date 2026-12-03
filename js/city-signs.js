@@ -351,4 +351,4 @@ function facadeSpots(buildings, streets, points) {
   return spots;
 }
 
-export { buildCitySigns, facadeSpots };
+export { buildCitySigns, facadeSpots, createAtlas, fitText };

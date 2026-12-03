@@ -39,6 +39,7 @@ import { createTraffic } from './traffic.js';
 import { createDriveGames } from './drive-games.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildCitySigns, facadeSpots } from './city-signs.js';
+import { planBusStops, buildBusStops } from './bus-stops.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
@@ -217,6 +218,11 @@ async function initApp() {
   cityBlocks.colliders.push(...furniture.colliders);
   const landmarks = buildLandmarks(scene, { heightAt: groundHeight, streets: STREETS, avoid: (x, z, r) => tramCorridor.contains(x, z, r) });
   cityBlocks.colliders.push(...landmarks.colliders);
+  // The bus stops OpenStreetMap maps, with shelters where the pavement allows (bus-stops.js).
+  const stopClearance = createClearanceField(cityBlocks.colliders);
+  const busStops = buildBusStops(scene, planBusStops(CITY.busStops, SIDEWALKS.roads,
+    (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && !tramCorridor.contains(x, z, r + 0.5) && stopClearance.clearance(x, z) >= r + 0.1), { groundHeight });
+  cityBlocks.colliders.push(...busStops.colliders);
   // Real street-name plaques, door numbers and building names (OpenStreetMap only).
   buildCitySigns(scene, { streets: STREETS, buildings: REAL_BUILDINGS, city: CITY, groundHeight });
   markInit('parked');
@@ -249,6 +255,7 @@ async function initApp() {
   controllerManager.movingObstacles.push(tram);
   const traffic = createTraffic(scene, {
     signals: signalPlan,
+    busStops: busStops.stops,
     network: roadNetwork, tram, audio: audioSystem,
     displaced: (out) => parkedCars.displacedSpots(out)
   });
@@ -979,7 +986,7 @@ async function initApp() {
   }
 
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { scene, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
+  globalThis.__almada = { scene, busStops, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
 
   renderControlHints();
   selectCamera('chase', true);

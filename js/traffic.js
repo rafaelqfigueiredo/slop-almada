@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { buildRoadNetwork } from './traffic-lanes.js';
-import { createCarBodies, createCarMaterials, pickCarColor } from './car-model.js';
+import { createCarBodies, createCarMaterials, pickCarColor, BUS_BODY } from './car-model.js';
 import { groundHeight } from './terrain.js';
 import { mulberry32 } from './random.js';
 import { TRAM_WIDTH } from './tram-vehicle.js';
@@ -36,10 +36,32 @@ const BODY_SHARE = [0.5, 0.9, 1]; // hatchback, sedan, van
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null }) {
+const BUS_SHARE = 0.12; // Of the cars spawned on streets at least BUS_MIN_WIDTH wide.
+const BUS_MIN_WIDTH = 7;
+const BUS_COLOR = 0xe8b818;
+const BUS_DWELL = 7; // Seconds at each stop.
+
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [] }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
+  // The bus stops along each lane, on its right-hand side: edge -> [{ s, id }] by distance along it.
+  const stopsOnEdge = new Map();
+  busStops.forEach((stop, id) => {
+    for (const edge of network.edges) {
+      if (edge.escape || edge.width < BUS_MIN_WIDTH) continue;
+      const a = network.nodes[edge.from];
+      const along = (stop.x - a.x) * edge.dx + (stop.z - a.z) * edge.dz;
+      if (along < -1.5 || along > edge.length + 1.5) continue;
+      const s = Math.max(0.5, Math.min(edge.length - 0.5, along));
+      const right = (stop.x - a.x) * -edge.dz + (stop.z - a.z) * edge.dx;
+      if (right < edge.offset || right > edge.width / 2 + 3.5) continue;
+      if (!stopsOnEdge.has(edge)) stopsOnEdge.set(edge, []);
+      stopsOnEdge.get(edge).push({ s, id });
+    }
+  });
+  for (const list of stopsOnEdge.values()) list.sort((p, q) => p.s - q.s);
+  console.info(`[bus] ${new Set([...stopsOnEdge.values()].flat().map((p) => p.id)).size} of ${busStops.length} stops on a bus lane`);
   const bodies = createCarBodies();
   const materials = createCarMaterials({ lit: true });
 
@@ -72,12 +94,12 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
 
   const cars = Array.from({ length: MAX_CARS }, () => ({
     active: false, parked: false, edge: null, s: 0, speed: 0,
-    transition: null, claim: null, body: 0, colorHex: 0xffffff,
+    transition: null, claim: null, body: 0, colorHex: 0xffffff, dwell: 0, lastStop: -1,
     x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0, shaken: 0
   }));
   const idle = [...cars];
   const active = [];
-  const state = { activeCount: 0 };
+  const state = { activeCount: 0, active, stopsOnEdge };
   let crowdWalkers = null;
   let player = null;
   let playerIsCar = false;
@@ -212,6 +234,20 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
       }
     }
 
+    // A bus pulls in at each stop on its lane and waits there a while.
+    if (car.body === BUS_BODY && !car.transition) {
+      const stop = stopsOnEdge.get(edge)?.find((p) => p.id !== car.lastStop && p.s > car.s - 0.5);
+      if (stop) {
+        const ahead = stop.s - car.s;
+        vMax = Math.min(vMax, Math.sqrt(2 * BRAKING * Math.max(0, ahead)), Math.max(0, ahead) * 0.9 + 0.05);
+        if (ahead < 0.6 && car.speed < 0.4) {
+          car.dwell += dt;
+          vMax = 0;
+          if (car.dwell > BUS_DWELL) { car.lastStop = stop.id; car.dwell = 0; }
+        }
+      }
+    }
+
     const free = freeAhead(car, body.halfLength);
     if (free !== Infinity) vMax = Math.min(vMax, Math.sqrt(2 * BRAKING * Math.max(0, free - 0.3)));
     if (vMax > 0.3) car.waited = 0;
@@ -330,6 +366,9 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     car.body = BODY_SHARE.findIndex((share) => random() <= share);
     if (car.body < 0) car.body = 0;
     car.colorHex = pickCarColor(random());
+    if (hit.edge.width >= BUS_MIN_WIDTH && !hit.edge.escape && random() < BUS_SHARE) { car.body = BUS_BODY; car.colorHex = BUS_COLOR; }
+    car.dwell = 0;
+    car.lastStop = -1;
     car.speed = hit.edge.speed * 0.6;
     car.waited = 0;
     car.stalled = 0;
