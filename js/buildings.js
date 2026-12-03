@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addBuildingDetails } from './building-details.js';
-import { assignShopNames } from './shop-assignment.js';
+import { assignShopNames, hasRealShop } from './shop-assignment.js';
+import { landmarkHides } from './landmarks.js';
 import { createStorefrontDetails } from './storefront-details.js';
 import { WORLD_BOUNDS, SPAWN } from './world-config.js';
 import {
@@ -176,6 +177,18 @@ function buildCityBlocks(scene) {
   const plasterOf = new Map();
   const detailsToPlace = [];
   for (const b of surveyedBuildings) {
+    // Landmarks (landmarks.js) replace OpenStreetMap's plain box for them, keeping its collider or not.
+    const hidden = landmarkHides(b);
+    if (hidden) {
+      if (hidden.collider) {
+        const baseY = lowestGroundUnder(b.polygons);
+        for (const polygon of b.polygons) {
+          const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
+          colliders.push({ minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs), minY: baseY, maxY: baseY + b.height + 0.22, polygon });
+        }
+      }
+      continue;
+    }
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
@@ -187,8 +200,9 @@ function buildCityBlocks(scene) {
     const family = override?.family ?? familyOf(b);
     const paint = paintBuilding(b, [...touching], family, override);
     plasterOf.set(b.polygons, paint.plaster);
-    // The survey has no building-use data; choose retail independently of facade style and roof details.
-    const storefronts = override?.storefronts ?? (b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55);
+    // A building with a real shop or service in it always has storefronts, for its name; others are
+    // chosen at random, independently of facade style and roof details.
+    const storefronts = override?.storefronts ?? (hasRealShop(b) || (b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55));
     const baseY = lowestGroundUnder(b.polygons);
     const record = { ...b, tone, storefronts, baseY, paint, family, roof: planRoof(b, family), groundFloor: paint.look[1] };
     surveyedRecords.push(record);

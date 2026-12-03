@@ -36,12 +36,25 @@ import { buildParkedCars } from './parked-cars.js';
 import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
 import { createDriveGames } from './drive-games.js';
+import { buildLandmarks } from './landmarks.js';
+import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
+import { buildWalkNetwork } from './crowd-network.js';
+import { pavementWidth } from './sidewalks.js';
 import { planStreetProps, createStreetProps } from './street-props.js';
 import { createClearanceField } from './pigeon-placement.js';
 import { SHOPS } from './shop-geodata.js';
-import { groundHeight, isWater, isWalkable, SIDEWALKS } from './terrain.js';
+import { groundHeight, terrainHeight, isWater, isWalkable, SIDEWALKS } from './terrain.js';
 
 // Application setup, shader warm-up and frame loop.
+
+function ringContains(ring, x, z) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i], [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
 
 async function initApp() {
   const container = document.getElementById('canvas-container');
@@ -159,6 +172,8 @@ async function initApp() {
   cityBlocks.colliders.push(...parkedCars.colliders);
   const furniture = buildStreetFurniture(scene, { heightAt: groundHeight });
   cityBlocks.colliders.push(...furniture.colliders);
+  const landmarks = buildLandmarks(scene, { heightAt: groundHeight, streets: STREETS, avoid: (x, z, r) => tramCorridor.contains(x, z, r) });
+  cityBlocks.colliders.push(...landmarks.colliders);
   markInit('parked');
 
   // 4. Initialize the player controller & camera system
@@ -185,7 +200,7 @@ async function initApp() {
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted) audioSystem.dispose();
   });
-  const tram = new TramSystem({ scene, streets: STREETS, heightAt: groundHeight, audio: audioSystem });
+  const tram = new TramSystem({ scene, streets: STREETS, heightAt: terrainHeight, audio: audioSystem });
   controllerManager.movingObstacles.push(tram);
   const traffic = createTraffic(scene, {
     network: roadNetwork, tram, audio: audioSystem,
@@ -196,6 +211,8 @@ async function initApp() {
   const crowd = createCrowd(scene, {
     streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
     shops: SHOPS, places: PLACES, tram, traffic,
+    avoid: (x, z) => tramCorridor.contains(x, z, 0.4),
+    pavement: pavementWidth,
     knockdown: {
       car: () => (controllerManager.mode === 'drive' ? controllerManager.car : null),
       world: {
@@ -227,11 +244,27 @@ async function initApp() {
   // Bins, ecopontos and waste containers along the pavements, knocked flying by the car; trees
   // stop it, or fall when hit hard (street-props.js).
   const propClearance = createClearanceField(cityBlocks.colliders);
+  // Surveyed benches without a direction face the nearest path; the paths through parks and
+  // gardens get benches of their own.
+  const walkNetwork = buildWalkNetwork(STREETS);
+  const faceNearestPath = (x, z) => {
+    const hit = walkNetwork.nearestEdge(x, z, 25);
+    if (!hit) return 0;
+    const a = walkNetwork.nodes[hit.edge.from];
+    return Math.atan2(a.x + hit.edge.dx * hit.s - x, a.z + hit.edge.dz * hit.s - z);
+  };
+  const parks = GREEN_AREAS.filter((g) => ['park', 'garden', 'lawn', 'playground'].includes(g.kind)).map((g) => {
+    const xs = g.points.map((p) => p[0]), zs = g.points.map((p) => p[1]);
+    return { ring: g.points, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+  });
+  const inPark = ([x, z]) => parks.some((p) => x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ && ringContains(p.ring, x, z));
   const streetProps = createStreetProps(scene, {
     plan: planStreetProps({
       roads: SIDEWALKS.roads,
       pedestrianStreets: STREETS.filter((s) => s.pedestrian && !s.steps),
-      ok: (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && propClearance.clearance(x, z) >= r + 0.2
+      parkPaths: STREETS.filter((s) => s.pedestrian && !s.steps && inPark(s.points[Math.floor(s.points.length / 2)])),
+      benches: BENCHES.map(([x, z, heading]) => [x, z, heading ?? faceNearestPath(x, z)]),
+      ok: (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && !tramCorridor.contains(x, z, r + 0.5) && propClearance.clearance(x, z) >= r + 0.2
     }),
     groundHeight,
     trees,

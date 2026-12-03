@@ -40,6 +40,25 @@ The sitelink counts are fetched once at bake time from the Wikidata API and comm
 
 The shop signs and awnings carry the real names of the OpenStreetMap shops, cafes, restaurants and services in `js/shop-geodata.js`.
 Each name goes to the nearest storefront of the building it lies in (`js/shop-assignment.js`), long names are shortened or wrapped to fit (`js/name-fit.js`), and storefronts without a real name keep a generic sign.
+A building with a real shop or service in it always has storefronts, and the sign atlases hold 2048 names, so nearly every named shop shows on its building.
+
+## Landmarks
+
+`js/landmarks.js` models Almada's landmarks from their OpenStreetMap outlines, in place of the plain boxes OpenStreetMap draws for some of them:
+- **Ponte 25 de Abril:** red X-braced towers 190.5 m tall on Pilar Sul and Pilar Norte, main cables between the anchorages, suspenders, a deck 70 m up with its truss, and the approach piers.
+- **Cristo Rei:** the statue, arms open toward Lisbon, on its portal pedestal (103 m in all).
+- **At Cacilhas:** the frigate D. Fernando II e Glória (black hull, white gunport band, three masts), the submarine Barracuda and the red cast-iron Farol de Cacilhas.
+- **Elsewhere:** the Elevador da Boca do Vento with its footbridge to the clifftop, the crenellated walls and towers of the Castelo de Almada (with gaps where streets pass), and the red Lisnave gantry crane with its name.
+
+Sizes come from the outlines and OSM height tags; the statue's proportions, the gantry's height (about 65 m) and the ships' rigging are approximate.
+The street ways on the bridge deck are taken out of the ground streets (`js/elevated-streets.js`), so neither the motorway nor its traffic lies on the river.
+
+## Parks, fountains and benches
+
+`js/amenity-geodata.js` holds the OpenStreetMap parks, gardens, lawns, meadows, woods and scrub, fountains and benches.
+Green areas are drawn on the terrain in grass (mown turf for parks and gardens, rougher grass for meadows, scrub and woods).
+Fountains are stone basins with water and a jet, the small ones wall fountains with a trough.
+Surveyed benches stand where they are mapped, more line the paths through parks and the pedestrian streets, and the car knocks them over like the bins.
 
 ## Things to do behind the wheel
 
@@ -75,6 +94,8 @@ Add `?raw` to the address to see the unconditioned ground.
 ## Paving and stairs
 
 Roads 5.5 to 16 m wide have raised calcada pavements on both sides, behind a granite kerb (`js/sidewalks.js`); they are cut at junctions and stop at paved squares.
+Where a building stands a little back from the pavement (up to 6.5 m from the kerb), the pavement runs on to its facade.
+Walkers keep to the pavements and never walk along the tram tracks, and no bins stand on them.
 The kerb height is part of `groundHeight`, so walkers, cars and props stand on the pavement, and a car hops up a kerb instead of stopping against it.
 Two-way roads have a dashed white centre line, solid near junctions, and every junction has zebra crossings (passadeiras) set back on each road (`js/road-paint.js`).
 Litter bins (papeleiras) stand along the kerbs and pedestrian streets, and on wider pavements ecopontos (blue, yellow and green recycling bells and a red pilhao for batteries) stand with two waste containers.
@@ -100,7 +121,7 @@ The Metro Transportes do Sul surface tram runs from Cacilhas along the main aven
 Four articulated trams (two per direction) run the line back and forth at up to 43 km/h, brake into every stop, wait there and ring a bell when they leave.
 At the end of the line a tram waits out of sight before it comes back.
 `js/tram.js` runs them, `js/tram-schedule.js` is the timetable state machine, `js/tram-track.js` samples a route over the ground, and `js/tram-infrastructure.js`, `js/tram-stops.js` and `js/tram-vehicle.js` build the trackbed, platforms and trams.
-Stops have a 30 cm platform for level boarding on the low-floor trams, with ramps at both ends, a tactile strip and safety line at the edge, a glass-roofed canopy with benches, a ticket machine and validators.
+Stops have a 30 cm platform for level boarding on the low-floor trams, following the slope of the street with the shelter and machines on it, with ramps at both ends, a tactile strip and safety line at the edge, a glass-roofed canopy with benches, a ticket machine and validators.
 The stop layout is a generic light-rail design, not surveyed from the real stops.
 A tram is a solid body: the player cannot walk through it, and a tram brakes when the player stands on the track ahead.
 The full-screen map draws the line, the stops with their names, and the trams as they run.
@@ -126,7 +147,10 @@ node tools/build-osm-map.mjs --bbox 38.662,-9.182,38.706,-9.125 --origin 38.6836
 node tools/build-places.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-shops.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 node tools/build-osm-tram.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
+node tools/build-amenities.mjs --bbox 38.668,-9.178,38.694,-9.140 --origin 38.6836,-9.1535 --bearing 0
 ```
+
+`tools/build-amenities.mjs` writes `js/amenity-geodata.js`: the green areas, fountains and benches, and the landmark outlines (the bridge query reaches north over the river).
 
 The first writes `js/building-geodata.*` and `js/tree-geodata.*`.
 With `--surface <dir>` it also reads the LiDAR surface tiles (`MDS-2m-<XXX><YYY>-07-2024_v01.tif`, collection "MDS-2m", same portal, grid and cache directory as the terrain tiles below): each building then gets its measured roof height (the eroded 75th percentile of the surface over its footprint, above the lowest ground under its outline, vegetation masked), an explicit OSM `height` tag within 3 m of the measurement is kept, and buildings the flight missed keep their OSM height.

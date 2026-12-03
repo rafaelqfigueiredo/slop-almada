@@ -15,6 +15,9 @@ const terrain = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'ut
     './street-geodata.js': { STREETS: [] },
     './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
     './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
+  './building-geodata.js': { REAL_BUILDINGS: [] },
+  './amenity-geodata.js': { LANDMARK_FEATURES: [] },
+  './elevated-streets.js': { dropElevatedStreets: () => 0 },
       './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
   }
 });
@@ -40,6 +43,9 @@ test('slopes too steep to climb are not walkable', () => {
       './street-geodata.js': { STREETS: [] },
       './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
     './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
+  './building-geodata.js': { REAL_BUILDINGS: [] },
+  './amenity-geodata.js': { LANDMARK_FEATURES: [] },
+  './elevated-streets.js': { dropElevatedStreets: () => 0 },
       './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
     }
   });
@@ -55,6 +61,9 @@ test('cars may not drive into the water or up a stair flight, but steep land sta
       './street-geodata.js': { STREETS: [] },
       './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
       './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
+  './building-geodata.js': { REAL_BUILDINGS: [] },
+  './amenity-geodata.js': { LANDMARK_FEATURES: [] },
+  './elevated-streets.js': { dropElevatedStreets: () => 0 },
       './stairs.js': { createStairIndex: () => ({ contains: (x, z) => x > 2 && x < 8 && z > -2 && z < 2 }) }
     }
   });

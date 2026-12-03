@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionWorld, sin, floor, fract, dot, vec2, vec3 } from 'three/tsl';
-import { createRoadSurfaceMaterial } from './tsl-materials.js';
+import { createRoadSurfaceMaterial, createParkLawnMaterial } from './tsl-materials.js';
 import { createSettsMaterial, createWavesMaterial, createMosaicMaterial } from './calcada-materials.js';
-import { pavedAreaGeometry, outsidePavedAreas, insidePavedArea } from './paved-areas.js';
+import { pavedAreaGeometry, pavedAreaTriangles, outsidePavedAreas, insidePavedArea } from './paved-areas.js';
+import { GREEN_AREAS } from './amenity-geodata.js';
 import { stairGeometry } from './stair-mesh.js';
 import { isFlight } from './stairs.js';
 import { STREETS, PAVED_AREAS } from './street-geodata.js';
@@ -123,7 +124,10 @@ function pavementGeometries() {
         const [mx, mz] = reach(half + walk / 2);
         const [ix, iz] = reach(half + 0.25), [ox, oz] = reach(half + walk - 0.25);
         if (!lifted(mx, mz) || !lifted(ix, iz) || !lifted(ox, oz)) { flush(); continue; }
-        const [ax, az] = reach(half), [bx, bz] = reach(half + walk);
+        // Out to the facade where a building stands just behind the pavement.
+        let outer = half + walk;
+        while (outer < half + SIDEWALKS.reach && lifted(...reach(outer + 0.25))) outer += 0.5;
+        const [ax, az] = reach(half), [bx, bz] = reach(outer);
         run.push({ inner: [ax, groundHeight(ax, az), az], outer: [bx, groundHeight(bx, bz), bz] });
       }
       flush();
@@ -214,11 +218,47 @@ function buildTerrain(group) {
   }
 }
 
+// Parks, gardens and lawns (mown turf), and meadows, scrub and woods (rougher grass), from
+// OpenStreetMap (amenity-geodata.js), draped on the bare terrain under the paths and roads.
+const MOWN = new Set(['park', 'garden', 'lawn', 'playground', 'flowerbed']);
+function greenAreaMeshes() {
+  const meshes = [];
+  for (const [mown, lift, name] of [[true, 0.025, 'Lawns'], [false, 0.015, 'Meadows']]) {
+    const positions = [], normals = [];
+    for (const area of GREEN_AREAS) {
+      if (MOWN.has(area.kind) !== mown) continue;
+      for (const triangle of pavedAreaTriangles(area.points, { fine: false })) {
+        for (const [x, z] of triangle) {
+          positions.push(x, groundHeight(x, z) + lift, z);
+          const gx = (groundHeight(x + 1.5, z) - groundHeight(x - 1.5, z)) / 3;
+          const gz = (groundHeight(x, z + 1.5) - groundHeight(x, z - 1.5)) / 3;
+          const length = Math.hypot(gx, 1, gz);
+          normals.push(-gx / length, 1 / length, -gz / length);
+        }
+      }
+    }
+    if (!positions.length) continue;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    const material = createParkLawnMaterial(!mown);
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = -1;
+    material.polygonOffsetUnits = -1;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    meshes.push(mesh);
+  }
+  return meshes;
+}
+
 function buildGround(scene) {
   const group = new THREE.Group();
   group.name = 'AlmadaGround';
 
   buildTerrain(group);
+  for (const mesh of greenAreaMeshes()) group.add(mesh);
 
   const pavingMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xd8d2c4, roughness: 0.9, metalness: 0 });
   const middleOf = ({ points }) => points[Math.floor(points.length / 2)];

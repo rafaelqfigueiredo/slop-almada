@@ -77,7 +77,9 @@ function terrainTrianglesUnder(triangle) {
   return cells;
 }
 
-function pavedAreaTriangles(points) {
+// fine: subdivide to MAX_EDGE for the paving patterns; otherwise just clipped to the terrain grid,
+// which drapes the area exactly.
+function pavedAreaTriangles(points, { fine = true } = {}) {
   const contour = points.map(([x, z]) => new THREE.Vector2(x, z));
   const triangles = [];
   for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
@@ -87,7 +89,7 @@ function pavedAreaTriangles(points) {
       const piece = clipToTriangle(upward, cell);
       for (let v = 1; v < piece.length - 1; v++) {
         const fan = [piece[0], piece[v], piece[v + 1]];
-        if (Math.abs(cross2(...fan)) > 1e-6) subdivide(fan, triangles);
+        if (Math.abs(cross2(...fan)) > 1e-6) { if (fine) subdivide(fan, triangles); else triangles.push(fan); }
       }
     }
   }

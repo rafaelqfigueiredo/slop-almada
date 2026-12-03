@@ -26,12 +26,17 @@ const KINDS = {
   ecoYellow: { radius: 0.72, half: 0.8, mass: 90 },
   ecoGreen: { radius: 0.72, half: 0.8, mass: 120 },
   pilhao: { radius: 0.2, half: 0.5, mass: 12 },
-  container: { radius: 0.7, half: 0.6, mass: 70 }
+  container: { radius: 0.7, half: 0.6, mass: 70 },
+  bench: { radius: 0.75, half: 0.4, mass: 45 }
 };
+const PARK_BENCH_SPACING = 24;
+const STREET_BENCH_SPACING = 70;
 
 // Where the props go. roads: [{ street, half, walk }] (sidewalks.js), pedestrianStreets: plain
-// streets. ok(x, z, radius): the spot is on open, walkable ground clear of buildings.
-function planStreetProps({ roads, pedestrianStreets = [], ok, seed = 20261203 }) {
+// streets, parkPaths: the paths through parks and gardens, benches: surveyed benches as
+// [x, z, heading] (the way the sitter faces). ok(x, z, radius): the spot is on open, walkable ground
+// clear of buildings.
+function planStreetProps({ roads, pedestrianStreets = [], parkPaths = [], benches = [], ok, seed = 20261203 }) {
   const random = mulberry32(seed);
   const props = [];
   const along = (points, spacing, start, visit) => {
@@ -72,6 +77,26 @@ function planStreetProps({ roads, pedestrianStreets = [], ok, seed = 20261203 })
       });
     }
   }
+  // Surveyed benches first, then benches facing the paths through the parks and, now and then, along
+  // the pedestrian streets.
+  for (const [x, z, heading] of benches) {
+    if (ok(x, z, 0.5)) props.push({ kind: 'bench', x, z, heading });
+  }
+  const nearBench = (x, z, d) => props.some((p) => p.kind === 'bench' && Math.abs(p.x - x) < d && Math.abs(p.z - z) < d && Math.hypot(p.x - x, p.z - z) < d);
+  const benchesAlong = (street, spacing, side0) => {
+    const half = street.width / 2;
+    let side = side0;
+    along(street.points, spacing, spacing * (0.3 + random() * 0.5), (x, z, tx, tz) => {
+      side = -side;
+      const nx = -tz * side, nz = tx * side, off = half + 0.55;
+      const bx = x + nx * off, bz = z + nz * off;
+      if (nearBench(bx, bz, 8)) return;
+      place('bench', bx, bz, Math.atan2(-nx, -nz));
+    });
+  };
+  for (const path of parkPaths) benchesAlong(path, PARK_BENCH_SPACING, 1);
+  for (const street of pedestrianStreets) if (street.width >= 4) benchesAlong(street, STREET_BENCH_SPACING, -1);
+
   for (const street of pedestrianStreets) {
     const half = street.width / 2;
     if (half < 1.4) continue;
@@ -138,7 +163,20 @@ function containerGeometry() {
   ]);
 }
 
+function benchGeometry() {
+  // A park bench: wooden slats on two cast-iron ends, the sitter facing +z.
+  const parts = [];
+  for (const x of [-0.75, 0.75]) {
+    parts.push(part(new THREE.BoxGeometry(0.06, 0.45, 0.5), 0x2c2f2d, x, 0.225, 0.02));
+    parts.push(part(new THREE.BoxGeometry(0.06, 0.5, 0.06), 0x2c2f2d, x, 0.62, -0.2));
+  }
+  for (let k = 0; k < 4; k++) parts.push(part(new THREE.BoxGeometry(1.75, 0.035, 0.1), 0x8b5e34, 0, 0.46, -0.16 + k * 0.12));
+  for (let k = 0; k < 3; k++) parts.push(part(new THREE.BoxGeometry(1.75, 0.09, 0.03), 0x8b5e34, 0, 0.62 + k * 0.13, -0.22 - k * 0.012));
+  return mergeGeometries(parts);
+}
+
 const GEOMETRIES = {
+  bench: benchGeometry,
   bin: binGeometry,
   ecoBlue: () => ecopontoGeometry(0x2160b0),
   ecoYellow: () => ecopontoGeometry(0xf0c21c),

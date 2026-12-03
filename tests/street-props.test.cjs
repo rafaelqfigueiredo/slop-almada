@@ -39,3 +39,20 @@ test('an ecoponto is placed whole or not at all', () => {
   assert.equal(n('container'), 2 * n('ecoGreen'));
   assert.ok(KINDS.container.mass > KINDS.bin.mass);
 });
+
+test('surveyed benches stay where they are; park paths get benches facing them', () => {
+  const plan = planStreetProps({
+    roads: [], benches: [[5, 5, 1.2]],
+    parkPaths: [{ width: 3, points: [[0, 50], [200, 50]] }],
+    ok: () => true
+  });
+  const benches = plan.filter((p) => p.kind === 'bench');
+  assert.ok(benches.some((b) => b.x === 5 && b.z === 5 && b.heading === 1.2));
+  const along = benches.filter((b) => b.z !== 5);
+  assert.ok(along.length >= 6, `${along.length} benches along 200 m`);
+  for (const b of along) {
+    assert.ok(Math.abs(Math.abs(b.z - 50) - 2.05) < 1e-6, 'at the path edge');
+    // Facing the path: the heading points from the bench back toward z = 50.
+    assert.ok(Math.cos(b.heading) * Math.sign(50 - b.z) > 0.99);
+  }
+});

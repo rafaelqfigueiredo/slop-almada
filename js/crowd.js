@@ -42,7 +42,9 @@ const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b
 
 // knockdown (optional): { car() - the driven player car or null, world - what a ragdoll lands in
 // and bounces off ({ ground, colliders, contact }, ragdoll.js), onHit(walker, speed) }
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null }) {
+// avoid(x, z) (optional): ground walkers never choose to walk along, such as the tram tracks.
+// pavement(width): the pavement width along a road that wide, where walkers keep to (sidewalks.js).
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null, avoid = null, pavement = null }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -74,7 +76,13 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const half = edge.width / 2;
     if (edge.pedestrian) {
       const base = person.lane * half * 0.7;
-      return [base, base * 0.5, 0, -base];
+      const edgeSide = (person.lane >= 0 ? 1 : -1) * half * 0.85;
+      return [base, base * 0.5, 0, -base, edgeSide, -edgeSide];
+    }
+    const walk = pavement ? pavement(edge.width) : 0;
+    if (walk) {
+      const mid = half + walk * 0.55;
+      return [person.side * mid, -person.side * mid, person.side * (half + 1), -person.side * (half + 1)];
     }
     const kerb = half + 1;
     return [person.side * kerb, person.side * (half * 0.75), 0, -person.side * kerb, -person.side * half * 0.75];
@@ -88,7 +96,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       for (const t of [0.1, 0.5, 0.9]) {
         const px = a.x + edge.dx * edge.length * t + nx * offset;
         const pz = a.z + edge.dz * edge.length * t + nz * offset;
-        if (!walkable(px, pz)) { clear = false; break; }
+        if (!walkable(px, pz) || avoid?.(px, pz)) { clear = false; break; }
       }
       if (clear) return offset;
     }

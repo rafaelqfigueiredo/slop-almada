@@ -63,7 +63,17 @@ function createTramCorridor(rails = TRAM_RAILS) {
     return lanes.map(([a, b]) => (b - a >= MIN_LANE_WIDTH ? [a, b] : [0, 0]));
   }
 
-  return { carve };
+  // Is (x, z) on the tram's swept path, within `margin` of it?
+  function contains(x, z, margin = 0) {
+    const reach = CORRIDOR_HALF_WIDTH + margin;
+    for (const s of nearby(x, z)) {
+      const u = Math.max(0, Math.min(s.length, (x - s.ax) * s.dx + (z - s.az) * s.dz));
+      if (Math.hypot(x - s.ax - s.dx * u, z - s.az - s.dz * u) < reach) return true;
+    }
+    return false;
+  }
+
+  return { carve, contains };
 }
 
 export { createTramCorridor, CORRIDOR_HALF_WIDTH, MIN_LANE_WIDTH, PARALLEL_SINE };

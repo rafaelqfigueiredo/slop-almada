@@ -139,12 +139,19 @@ function shelterParts(frame, top) {
   return { steel, glass };
 }
 
-function buildSigns(group, stop, frame, y) {
+function followSurface(geometry, surface) {
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) position.setY(i, position.getY(i) + surface(position.getX(i), position.getZ(i)));
+  return geometry;
+}
+
+function buildSigns(group, stop, frame, surface) {
   const poleGeometry = new THREE.CylinderGeometry(0.045, 0.05, SIGN_POLE_HEIGHT, 8);
   const poleMaterial = new THREE.MeshStandardNodeMaterial({ color: 0x3b4148, roughness: 0.5, metalness: 0.5 });
   const signMaterial = new THREE.MeshStandardNodeMaterial({ map: signTexture(stop.name), roughness: 0.55, metalness: 0 });
   const across = frame.side * (PLATFORM_WIDTH / 2 - 0.3), along = PLATFORM_LENGTH / 2 - 2.5;
   const x = frame.x + frame.rx * across + frame.fx * along, z = frame.z + frame.rz * across + frame.fz * along;
+  const y = surface(x, z);
   const pole = new THREE.Mesh(poleGeometry, poleMaterial);
   pole.position.set(x, y + SIGN_POLE_HEIGHT / 2, z);
   pole.castShadow = true;
@@ -224,12 +231,15 @@ function buildStops({ stops, tracks, heightAt }) {
       if (frames.some((f) => Math.hypot(f.x - frame.x, f.z - frame.z) < 8)) continue;
       frames.push(frame);
 
-      const top = Math.max(...platformRows(frame, heightAt).flat().map((p) => p[1]));
       paving.push(platformGeometry(frame, heightAt, concrete, tactile));
-      const parts = shelterParts(frame, top);
+      // Built level, then sheared onto the platform: on Almada's hills a platform climbs up to 2.5 m
+      // along its length, and the shelter, machines and sign follow it.
+      const surface = (x, z) => heightAt(x, z) + PLATFORM_LIFT;
+      const parts = shelterParts(frame, 0);
+      for (const g of [...parts.steel, ...parts.glass]) followSurface(g, surface);
       steel.push(...parts.steel);
       glass.push(...parts.glass);
-      buildSigns(group, stop, frame, top);
+      buildSigns(group, stop, frame, surface);
     }
   }
 

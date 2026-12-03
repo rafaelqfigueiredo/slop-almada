@@ -95,13 +95,16 @@ function awningMaterial() {
 }
 
 // The blade signs' words, one cell per shop name in a grid: white letters inside a border on clear, coloured per sign
-const BLADE_COLS = 32, BLADE_CELL = { w: 112, h: 168 }, BLADE_SCALE = 0.875;
+// 5120 x 3840 px for 2048 names; each cell is drawn in a 112 x 168 layout scaled down to fit.
+const BLADE_COLS = 64, BLADE_CELL = { w: 80, h: 120 }, BLADE_SCALE = 0.875;
+const BLADE_LAYOUT = { w: 112, h: 168 };
 const BLADE_LINES = TOTAL_ROWS / BLADE_COLS;
 
 function drawBladeCell(ctx, row) {
   const { blade: word } = shopNameAtRow(row);
-  const cellW = BLADE_CELL.w / BLADE_SCALE, cellH = BLADE_CELL.h / BLADE_SCALE;
-  ctx.scale(BLADE_SCALE, BLADE_SCALE);
+  const cellW = BLADE_LAYOUT.w / BLADE_SCALE, cellH = BLADE_LAYOUT.h / BLADE_SCALE;
+  const shrink = BLADE_CELL.w / BLADE_LAYOUT.w;
+  ctx.scale(BLADE_SCALE * shrink, BLADE_SCALE * shrink);
   ctx.fillStyle = ctx.strokeStyle = '#fff';
   ctx.lineWidth = 5;
   ctx.textAlign = 'center';

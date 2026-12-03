@@ -44,6 +44,12 @@ function shopSlots(polygons, neighbours) {
   return slots;
 }
 
+// Does a real (OpenStreetMap) shop or service lie in or against this building?
+export function hasRealShop(building) {
+  const radius = Math.hypot(building.maxX - building.minX, building.maxZ - building.minZ) / 2 + NEAR_WALL;
+  return shopsNear(building.cx, building.cz, radius).some((s) => belongsTo(building.polygons, s.x, s.z));
+}
+
 export function assignShopNames(building, neighbours = []) {
   const { polygons } = building;
   const radius = Math.hypot(building.maxX - building.minX, building.maxZ - building.minZ) / 2 + NEAR_WALL;

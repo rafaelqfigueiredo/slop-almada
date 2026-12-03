@@ -29,3 +29,12 @@ test('the pavement stands a kerb above the terrain beside the road, never on a c
   assert.equal(index.lift(20, 32), 0, 'no pavement on the alley');
   assert.equal(index.lift(88, -4), 0, 'none inside a paved square');
 });
+
+test('the pavement runs on to a facade standing a little back from it, but not across open ground', () => {
+  // A building whose front stands 6 m from the axis of the 6 m road (3 m behind the 1.6 m pavement).
+  const building = { polygons: [{ outer: [{ x: 10, z: 6 }, { x: 30, z: 6 }, { x: 30, z: 16 }, { x: 10, z: 16 }], holes: [] }] };
+  const withFacade = createSidewalkIndex(streets, { buildings: [building] });
+  assert.equal(withFacade.lift(20, 5.4), KERB_HEIGHT, 'up to the facade');
+  assert.equal(withFacade.lift(20, -5.4), 0, 'the other side has no building');
+  assert.equal(withFacade.lift(40, 5.4), 0, 'past the end of the building');
+});

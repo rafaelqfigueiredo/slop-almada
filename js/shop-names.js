@@ -7,7 +7,7 @@ export const GENERIC_STOREFRONTS = [
   ['PAPELARIA', 'PAPEL'], ['ÓPTICA', 'ÓPTICA'], ['SAPATARIA', 'SAPATOS'], ['MARISQUEIRA', 'MARISCO']
 ].map(([name, blade]) => ({ name, blade }));
 export const GENERIC_ROWS = GENERIC_STOREFRONTS.length;
-export const TOTAL_ROWS = 1024;
+export const TOTAL_ROWS = 2048; // Room for every named shop and service in shop-geodata.js.
 const GRID_CELL = 64;
 
 const registered = [];

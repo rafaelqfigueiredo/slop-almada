@@ -597,7 +597,7 @@ function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprin
 // The shops: the name on their sign bands and awnings, one cell per name in a grid atlas (white on clear). Rows 0 to
 // 15 are the generic shops, the rest the real names matched to storefronts (shop-names.js); the blade signs' words come
 // from the same rows (js/storefront-details.js)
-const LABEL_COLS = 8, LABEL_CELL = { w: 384, h: 48 };
+const LABEL_COLS = 16, LABEL_CELL = { w: 256, h: 40 }; // 4096 x 5120 px for 2048 names.
 const LABEL_LINES = TOTAL_ROWS / LABEL_COLS;
 let _storefrontSignTexture;
 

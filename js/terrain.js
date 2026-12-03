@@ -3,6 +3,11 @@ import { STREETS, PAVED_AREAS } from './street-geodata.js';
 import { conditionStreets } from './terrain-conditioning.js';
 import { createStairIndex } from './stairs.js';
 import { createSidewalkIndex } from './sidewalks.js';
+import { REAL_BUILDINGS } from './building-geodata.js';
+import { LANDMARK_FEATURES } from './amenity-geodata.js';
+import { dropElevatedStreets } from './elevated-streets.js';
+
+dropElevatedStreets(STREETS, LANDMARK_FEATURES.filter((f) => f.tags.man_made === 'bridge').flatMap((f) => f.rings));
 
 // The ground of the whole game: one height field baked from the DGT LiDAR terrain model (tools/build-terrain.mjs). The terrain
 // mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
@@ -57,7 +62,7 @@ function groundSlope(x, z) {
 const isWater = (x, z) => terrainHeight(x, z) < WATER_LEVEL;
 
 // Raised pavements along the roads (sidewalks.js).
-const SIDEWALKS = createSidewalkIndex(STREETS, { pavedAreas: PAVED_AREAS ?? [] });
+const SIDEWALKS = createSidewalkIndex(STREETS, { pavedAreas: PAVED_AREAS ?? [], buildings: REAL_BUILDINGS });
 
 // What you stand on: the terrain, plus the kerb height on a pavement.
 function groundHeight(x, z) {
