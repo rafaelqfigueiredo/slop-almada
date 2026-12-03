@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { PersonCrowd } from './pedestrians.js';
+import { PersonCrowd, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
+import { Ragdoll, RAGDOLL_POINTS, createMover, vehicleShape, moverLocal } from './ragdoll.js';
 import { buildWalkNetwork } from './crowd-network.js';
 import { densityAt, timeDensity } from './crowd-zones.js';
 import { createPerson } from './crowd-people.js';
@@ -28,12 +29,20 @@ const POPULATION_EASE = 0.4;
 const SHOP_REACH = 12;
 const PLACE_REACH = 28;
 const PLACE_KINDS = new Set(['park', 'viewpoint', 'market', 'church', 'heritage', 'museum']);
+// Knock-downs (ragdoll.js): the closing speed that knocks a person off their feet, how long they
+// lie before getting up, and the range their ragdoll is stepped in.
+const KNOCK_SPEED = 2.5;
+const LIE_MIN = 1.5, LIE_MAX = 6, LIE_LIMIT = 14;
+const RAGDOLL_RANGE = 120;
+const DIVE_URGENCY_MAX = 1.6; // A dive is a person's sprint: a fast car can still catch them.
 
 const TAU = Math.PI * 2;
 const wrap = (a) => a - Math.round(a / TAU) * TAU;
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null }) {
+// knockdown (optional): { car() - the driven player car or null, world - what a ragdoll lands in
+// and bounces off ({ ground, colliders, contact }, ragdoll.js), onHit(walker, speed) }
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null, knockdown = null }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -48,7 +57,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
   const walkers = people.map((person) => ({
     person, active: false, drawn: false, x: 0, z: 0, edge: null, s: 0, offset: 0, heading: 0,
-    speed: 0, pauseLeft: 0, faceHeading: 0, gaze: 0, blocked: 0, aware: 0, spawnedAt: 0
+    speed: 0, pauseLeft: 0, faceHeading: 0, gaze: 0, blocked: 0, aware: 0, spawnedAt: 0,
+    fall: null, ragdoll: null
   }));
   const idle = [...walkers];
   const active = [];
@@ -191,6 +201,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   }
 
   function despawn(walker) {
+    walker.fall = null;
     walker.active = false;
     walker.drawn = false;
     walker.edge = null;
@@ -203,7 +214,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     if (traffic) traffic.collectBoxes(state.boxes);
     // The player's own car clears the crowd ahead of it; its urgency makes them dive, not stroll.
     const driven = playerVehicle && playerVehicle();
-    if (driven) state.boxes.push(driven);
+    if (driven) state.boxes.push({ ...driven, urgency: Math.min(DIVE_URGENCY_MAX, driven.urgency || 0) });
     if (!tram) return;
     for (const t of tram.trams) {
       if (t.runner.hidden) continue;
@@ -260,7 +271,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const playerDistance = Math.hypot(dpx, dpz);
     const room = PLAYER_ROOM + Math.min(2.2, player.speed * 0.3);
     walker.aware = playerDistance < room + 2.5 ? 1 : 0;
-    if (playerDistance < room) {
+    // Making room for someone on foot; a car is dodged by the dive in clearVehicles instead.
+    if (playerDistance < room && !player.driving) {
       const away = (room - playerDistance) / room;
       const inv = 1 / (playerDistance || 1);
       walker.x += dpx * inv * away * 2.6 * dt * 2;
@@ -317,7 +329,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       if (list) list.push(w); else separation.set(k, [w]);
     }
     for (const w of active) {
-      if (!w.drawn) continue;
+      if (!w.drawn || w.fall) continue;
       const cx = Math.floor(w.x / 2), cz = Math.floor(w.z / 2);
       for (let i = -1; i <= 1; i++) {
         for (let j = -1; j <= 1; j++) {
@@ -349,10 +361,181 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
   const previous = { x: 0, z: 0 };
 
+  // ---------------------------------------------------------------------------------------------
+  // Knock-downs: a person the player's car hits goes limp (a ragdoll), flies, lands, lies a moment,
+  // gets up and walks back to their way.
+  const shapes = new Map();
+  const mover = createMover();
+  const movers = [];
+  const _points = new Float64Array(17 * 3);
+  const _bind = new Float64Array(17 * 3);
+  const _local = { x: 0, y: 0, z: 0 };
+  let clock = 0;
+
+  function shapeOf(body) {
+    let shape = shapes.get(body);
+    if (!shape) {
+      const wheel = [body.halfWidth - 0.16, body.halfLength - 0.8, 0.31, 0.12];
+      shape = vehicleShape(body.paint, { wheels: [wheel, [wheel[0], -wheel[1], wheel[2], wheel[3]]] });
+      shapes.set(body, shape);
+    }
+    return shape;
+  }
+
+  // The player's car as the people it hits see it, or none.
+  function gatherMovers(dt) {
+    movers.length = 0;
+    const car = knockdown?.car();
+    if (!car) return;
+    const m = mover;
+    m.jx = m.jy = m.jz = 0;
+    m.wheelHits = 0;
+    m.dt = dt;
+    m.x = car.position.x;
+    m.z = car.position.z;
+    m.y = car.position.y + car.chassisPivot.position.y;
+    m.heading = car.heading;
+    m.vx = Math.sin(car.heading) * car.speed + car.vx;
+    m.vz = Math.cos(car.heading) * car.speed + car.vz;
+    m.yawRate = car.angularVel;
+    m.pitch = car.basePitch + car.chassisPivot.rotation.x;
+    m.roll = car.baseRoll + car.chassisPivot.rotation.z;
+    m.shape = shapeOf(car.body);
+    m.mass = 1300;
+    m.ref = car;
+    m.knocks = true;
+    movers.push(m);
+  }
+
+  // The people it knocks down (or drives over) push back on the car: it slows, and the chassis bumps.
+  function feelFallen() {
+    const m = movers[0];
+    if (!m || !(m.jx || m.jy || m.jz)) return;
+    const car = m.ref;
+    const sin = Math.sin(m.heading), cos = Math.cos(m.heading);
+    car.speed += (m.jx * sin + m.jz * cos) / m.mass;
+    const across = (m.jx * cos - m.jz * sin) / m.mass;
+    car.vx += cos * across;
+    car.vz -= sin * across;
+    car.heaveVel += Math.min(0.8, Math.abs(m.jy) / m.mass * 4);
+  }
+
+  // The car driving into a person hard enough to knock them down: one of their joints inside its body.
+  function struck(walker) {
+    const rig = walker.person.rig;
+    if (!rig.placed) return null;
+    for (const mv of movers) {
+      const dx = walker.x - mv.x, dz = walker.z - mv.z, reach = mv.shape.reach + 0.6;
+      if (dx * dx + dz * dz > reach * reach) continue;
+      moverLocal(mv, 1, walker.x, 1, walker.z, _local);
+      const shape = mv.shape;
+      if (Math.abs(_local.x) > shape.xHalf + 0.9 || _local.z > shape.zFront + 0.9 || _local.z < shape.zRear - 0.9) continue;
+      const rvx = mv.vx + mv.yawRate * dz - (rig.vx || 0), rvz = mv.vz - mv.yawRate * dx - (rig.vz || 0);
+      if (rvx * rvx + rvz * rvz < KNOCK_SPEED * KNOCK_SPEED) continue;
+      rig.ragdollPoints(_points);
+      for (let k = 0; k < 17; k++) {
+        moverLocal(mv, 1, _points[k * 3], _points[k * 3 + 1], _points[k * 3 + 2], _local);
+        if (shape.inside(_local.x, _local.y, _local.z, k === RAGDOLL_POINTS.HEAD ? 0.1 : 0.06)) return mv;
+      }
+    }
+    return null;
+  }
+
+  function knockDown(walker, mv) {
+    const rig = walker.person.rig;
+    const ragdoll = walker.ragdoll || (walker.ragdoll = new Ragdoll());
+    if (!walker.fall || walker.fall.mode !== 'tumble') {
+      rig.ragdollPoints(_points);
+      const vx = walker.fall ? 0 : rig.vx || 0, vz = walker.fall ? 0 : rig.vz || 0;
+      ragdoll.start(_points, rig.ragdollBind(_bind), rig.s, vx, 0, vz);
+      // The blow flings the limbs: legs swept along, arms thrown back.
+      ragdoll.kick(mv.vx - vx, mv.vz - vz, Math.hypot(mv.vx - vx, mv.vz - vz));
+    }
+    ragdoll.wake();
+    walker.fall = walker.fall || { mode: '', time: 0, lie: 0, start: 0, x: 0, z: 0, yaw: 0, ground: 0, rise: null, pose: null };
+    walker.fall.mode = 'tumble';
+    walker.fall.time = 0;
+    walker.fall.lie = 0;
+    walker.speed = 0;
+    walker.pauseLeft = 0;
+    knockdown?.onHit?.(walker, Math.hypot(mv.vx, mv.vz));
+  }
+
+  // From however the ragdoll lies: face down, pushing up off the ground; face up, sitting up.
+  function startRise(walker) {
+    const f = walker.fall, rig = walker.person.rig, ragdoll = walker.ragdoll;
+    rig.fromRagdoll(ragdoll.x);
+    f.pose = f.pose || new Float32Array(rig.pose.length);
+    f.pose.set(rig.pose);
+    const prone = ragdoll.prone;
+    const n = RAGDOLL_POINTS.NECK * 3;
+    f.x = ragdoll.pelvisX;
+    f.z = ragdoll.pelvisZ;
+    const hx = ragdoll.x[n] - f.x, hz = ragdoll.x[n + 2] - f.z;
+    f.yaw = prone ? Math.atan2(hx, hz) : Math.atan2(-hx, -hz);
+    f.ground = groundHeight(f.x, f.z);
+    f.rise = prone ? PRONE_RISE : SUPINE_RISE;
+    f.mode = 'rise';
+    f.start = clock;
+    f.time = 0;
+  }
+
+  // Moves a fallen walker on; poses it when it is drawn. Returns false when it is back on its way.
+  function updateFall(walker, dt, distance, draw) {
+    const f = walker.fall, rig = walker.person.rig, ragdoll = walker.ragdoll;
+    if (f.mode !== 'tumble' && movers.length) {
+      const hit = struck(walker);
+      if (hit) knockDown(walker, hit);
+    }
+    f.time += dt;
+    if (f.mode === 'tumble') {
+      if (distance < RAGDOLL_RANGE) ragdoll.step(dt, knockdown.world, movers);
+      walker.x = ragdoll.pelvisX;
+      walker.z = ragdoll.pelvisZ;
+      if (draw) rig.fromRagdoll(ragdoll.x);
+      f.lie = ragdoll.asleep ? f.lie + dt : 0;
+      const wait = Math.min(LIE_MAX, LIE_MIN + ragdoll.impact * 0.22);
+      if ((f.lie > wait || f.time > LIE_LIMIT) && !ragdoll.contact.includes(2) && !ragdoll.covered(movers)) startRise(walker);
+    } else if (f.mode === 'rise') {
+      const t = clock - f.start;
+      if (t >= f.rise.duration) {
+        const ahead = f.rise.forward * rig.s;
+        walker.x = f.x + Math.sin(f.yaw) * ahead;
+        walker.z = f.z + Math.cos(f.yaw) * ahead;
+        walker.heading = f.yaw;
+        f.mode = 'return';
+        f.time = 0;
+      } else {
+        rig.rise(t, f.x, f.z, f.yaw, f.ground, f.rise);
+        if (t < RISE_BLEND) rig.blendPose(f.pose, 1 - smoothstep(0, 1, t / RISE_BLEND));
+      }
+    } else {
+      // Back to the nearest point of its way, a little shaken, then on along it.
+      const target = pathPoint(walker, walker.s, probe);
+      const ox = target.x - walker.x, oz = target.z - walker.z, d = Math.hypot(ox, oz);
+      const step = Math.min(d, walker.person.speed * 0.8 * Math.min(1, f.time / 0.6) * dt);
+      if (d < 0.05 || f.time > 20 || !walkable(walker.x + (ox / (d || 1)) * step, walker.z + (oz / (d || 1)) * step)) {
+        walker.x = target.x;
+        walker.z = target.z;
+        walker.fall = null;
+        walker.pauseLeft = 0.6;
+        walker.person.rig.placed = false;
+        return false;
+      }
+      walker.x += (ox / d) * step;
+      walker.z += (oz / d) * step;
+      walker.heading = Math.atan2(ox, oz);
+    }
+    return true;
+  }
+
   function update(dt, time, camera, playerState, presetId) {
+    clock += dt;
     player.x = playerState.position.x;
     player.z = playerState.position.z;
     player.speed = Math.abs(playerState.speed || 0);
+    gatherMovers(dt);
+    player.driving = movers.length > 0;
     state.targetTime = timeDensity(presetId);
     state.time += (state.targetTime - state.time) * Math.min(1, dt * POPULATION_EASE);
     forwardOf(camera, cameraForward);
@@ -369,7 +552,12 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       const walker = active[i];
       const distance = Math.hypot(walker.x - cx, walker.z - cz);
       const outOfTime = walker.person.timeRank > state.time + 0.05 && distance > NO_POP_RANGE * 0.6;
-      if (distance > DESPAWN_RANGE || outOfTime) { despawn(walker); continue; }
+      if (distance > DESPAWN_RANGE || (outOfTime && !walker.fall)) { despawn(walker); continue; }
+      if (walker.fall) {
+        const toX = walker.x - cx, toZ = walker.z - cz;
+        walker.drawn = distance < DRAW_RANGE && (distance < 22 || (toX * cameraForward.x + toZ * cameraForward.z) / distance > 0.15);
+        if (updateFall(walker, dt, distance, walker.drawn)) continue;
+      }
       previous.x = walker.x; previous.z = walker.z;
       if (!steer(walker, dt)) { despawn(walker); continue; }
       if (distance < DRAW_RANGE) keepOnWalkableGround(walker, previous, dt);
@@ -378,15 +566,26 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
       const inView = distance < 22 || (toX * cameraForward.x + toZ * cameraForward.z) / distance > 0.15;
       walker.drawn = distance < DRAW_RANGE && inView;
       if (!walker.drawn) { walker.person.rig.placed = false; continue; }
+      if (movers.length && distance < 30) {
+        const hit = struck(walker);
+        if (hit) knockDown(walker, hit);
+      }
     }
+    feelFallen();
 
     separate(dt);
 
     for (const walker of active) {
       if (!walker.drawn) continue;
       const rig = walker.person.rig;
-      updateGaze(walker, dt);
       const distance = Math.hypot(walker.x - cx, walker.z - cz);
+      if (walker.fall && walker.fall.mode !== 'return') {
+        // Posed by the ragdoll or the getting-up keyframes (updateFall).
+        crowd.add(rig, distance);
+        drawn++;
+        continue;
+      }
+      updateGaze(walker, dt);
       rig.update(dt, walker.x, walker.z, walker.heading, ground, null, 0, true);
       crowd.add(rig, distance);
       drawn++;
@@ -401,7 +600,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   }
 
   console.info(`[crowd] ${network.nodes.length} nodes, ${network.edges.length} edges, pool ${POOL_SIZE}`);
-  return { update, state, meshes: [...crowd.meshes, bags.mesh], walkers, network };
+  return { update, state, meshes: [...crowd.meshes, bags.mesh], walkers, network, movers };
 }
 
 export { createCrowd };

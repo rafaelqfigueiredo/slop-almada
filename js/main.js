@@ -194,6 +194,18 @@ async function initApp() {
   const crowd = createCrowd(scene, {
     streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
     shops: SHOPS, places: PLACES, tram, traffic,
+    knockdown: {
+      car: () => (controllerManager.mode === 'drive' ? controllerManager.car : null),
+      world: {
+        ground: groundHeight,
+        colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
+        contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
+      },
+      onHit: (walker, speed) => {
+        const y = groundHeight(walker.x, walker.z) + 1;
+        audioSystem.emit('crash', { x: walker.x, y, z: walker.z, seed: walker.x * 3.7, id: walker }, { range: 50, intensity: Math.min(0.7, 0.2 + speed * 0.04), severity: 0.15 });
+      }
+    },
     playerVehicle: () => {
       if (controllerManager.mode !== 'drive') return null;
       const car = controllerManager.car;

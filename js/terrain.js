@@ -21,9 +21,6 @@ const { cols: COLS, rows: ROWS, step: STEP, minX: MIN_X, minZ: MIN_Z } = TERRAIN
 
 const surface = Float32Array.from(TERRAIN_GRID.heights, (h) => (h < SHORE_HEIGHT ? SEABED : h));
 
-// Stair flights that stop a car: three steps or more (stairs.js).
-const CAR_STAIRS = createStairIndex(STREETS, { minRise: 0.5, groundHeight, margin: 0 });
-
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // The triangle under (x, z): corner heights and the position inside its cell. Cells split along the diagonal from
@@ -56,6 +53,9 @@ function groundSlope(x, z) {
 }
 
 const isWater = (x, z) => groundHeight(x, z) < WATER_LEVEL;
+
+// Stair flights that stop a car: three steps or more (stairs.js). Built once the height field can be read.
+const CAR_STAIRS = createStairIndex(STREETS, { minRise: 0.5, groundHeight, margin: 0 });
 
 // Dry enough and gentle enough to stand on: the shoreline and the cliffs stop the player, but stairs climb any slope
 function isWalkable(x, z) {

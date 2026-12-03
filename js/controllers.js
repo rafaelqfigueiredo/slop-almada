@@ -461,6 +461,16 @@ class PlayerController {
     this.activeTraffic = null;
   }
 
+  // A ball of radius r at (x, y, z) against static collider c (from nearColliders): the push out of
+  // it in `out` (nx, nz, depth). Ragdolls bounce off buildings and street furniture with it.
+  sphereContact(c, x, y, z, r, out) {
+    if (c.disabled) return false;
+    if (y - r >= c.maxY || y + r <= (c.minY ?? -Infinity)) return false;
+    if (x + r <= c.minX || x - r >= c.maxX || z + r <= c.minZ || z - r >= c.maxZ) return false;
+    circleBody.radius = r;
+    return polygonContact(c.polygon, x, z, circleBody, out);
+  }
+
   // Oriented-box push out of the static world, ported from the upstream taxi: bounce off walls,
   // spin on glancing hits, nose-dip and heave on impact.
   resolveCarStatic(car) {
