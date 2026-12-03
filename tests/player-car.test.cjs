@@ -239,3 +239,14 @@ test('the chase camera heading leans toward the direction of travel in a slide',
   assert.ok(car.cameraHeading > car.heading + 0.02, 'the view turns toward the slide');
   assert.ok(car.cameraHeading < travel, 'but stays between the nose and the travel direction');
 });
+
+test('rolling up a kerb bumps the car without launching it', () => {
+  const step = 1 / 120;
+  const state = { y: 0, verticalVel: 0, groundY: 0, grounded: true };
+  verticalStep(state, 0.18, step, CAR_DRIVE.stickGravity);
+  assert.equal(state.y, 0.18);
+  assert.ok(state.verticalVel <= 0.7, `the kerb lifts at ${state.verticalVel.toFixed(2)} m/s`);
+  let airborne = 0;
+  for (let i = 0; i < 120; i++) { verticalStep(state, 0.18, step, CAR_DRIVE.gravity); if (!state.grounded) airborne += step; }
+  assert.ok(airborne < 0.2, `a hop of ${airborne.toFixed(2)} s at most`);
+});

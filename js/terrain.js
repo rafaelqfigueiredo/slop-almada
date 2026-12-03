@@ -1,7 +1,8 @@
 import { TERRAIN_GRID as SOURCE_GRID } from './terrain-geodata.js';
-import { STREETS } from './street-geodata.js';
+import { STREETS, PAVED_AREAS } from './street-geodata.js';
 import { conditionStreets } from './terrain-conditioning.js';
 import { createStairIndex } from './stairs.js';
+import { createSidewalkIndex } from './sidewalks.js';
 
 // The ground of the whole game: one height field baked from the DGT LiDAR terrain model (tools/build-terrain.mjs). The terrain
 // mesh (ground.js) and every query below read the same triangles, so what you stand on is what you see.
@@ -37,7 +38,8 @@ function locate(x, z) {
   return s;
 }
 
-function groundHeight(x, z) {
+// The bare terrain: what the terrain mesh and the road ribbons are draped on.
+function terrainHeight(x, z) {
   const s = locate(x, z);
   return s.upper
     ? s.h00 + (s.h10 - s.h00) * s.fx + (s.h01 - s.h00) * s.fz
@@ -52,32 +54,41 @@ function groundSlope(x, z) {
   return Math.hypot(dx, dz) / STEP;
 }
 
-const isWater = (x, z) => groundHeight(x, z) < WATER_LEVEL;
+const isWater = (x, z) => terrainHeight(x, z) < WATER_LEVEL;
+
+// Raised pavements along the roads (sidewalks.js).
+const SIDEWALKS = createSidewalkIndex(STREETS, { pavedAreas: PAVED_AREAS ?? [] });
+
+// What you stand on: the terrain, plus the kerb height on a pavement.
+function groundHeight(x, z) {
+  const h = terrainHeight(x, z);
+  return h >= SHORE_HEIGHT ? h + SIDEWALKS.lift(x, z) : h;
+}
 
 // Stair flights that stop a car: three steps or more (stairs.js). Built once the height field can be read.
-const CAR_STAIRS = createStairIndex(STREETS, { minRise: 0.5, groundHeight, margin: 0 });
+const CAR_STAIRS = createStairIndex(STREETS, { minRise: 0.5, groundHeight: terrainHeight, margin: 0 });
 
 // Dry enough and gentle enough to stand on: the shoreline and the cliffs stop the player, but stairs climb any slope
 function isWalkable(x, z) {
-  return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && (groundSlope(x, z) <= MAX_WALKABLE_SLOPE || STAIRS.contains(x, z));
+  return terrainHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && (groundSlope(x, z) <= MAX_WALKABLE_SLOPE || STAIRS.contains(x, z));
 }
 
 // Where a car's wheels may roll: dry land that is not a real stair flight. Grades are left to the
 // drive physics (gravity makes the cliffs unclimbable), so only water and steps are walls.
 function isDrivable(x, z) {
-  return groundHeight(x, z) >= SHORE_HEIGHT && !CAR_STAIRS.contains(x, z);
+  return terrainHeight(x, z) >= SHORE_HEIGHT && !CAR_STAIRS.contains(x, z);
 }
 
 // Where a building stands: the lowest ground under its outline, never under the water line
 function lowestGroundUnder(polygons) {
   let lowest = Infinity;
   for (const polygon of polygons) {
-    for (const p of polygon.outer) lowest = Math.min(lowest, groundHeight(p.x, p.z));
+    for (const p of polygon.outer) lowest = Math.min(lowest, terrainHeight(p.x, p.z));
   }
   return Math.max(lowest, SHORE_HEIGHT);
 }
 
 export {
   TERRAIN_GRID, WATER_LEVEL, SEABED, MAX_WALKABLE_SLOPE,
-  groundHeight, groundSlope, isWater, isWalkable, isDrivable, lowestGroundUnder
+  groundHeight, terrainHeight, groundSlope, isWater, isWalkable, isDrivable, lowestGroundUnder, SIDEWALKS
 };

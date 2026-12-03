@@ -7,7 +7,10 @@ import { stairGeometry } from './stair-mesh.js';
 import { isFlight } from './stairs.js';
 import { STREETS, PAVED_AREAS } from './street-geodata.js';
 import { createTramCorridor } from './tram-corridor.js';
-import { TERRAIN_GRID, groundHeight, groundSlope } from './terrain.js';
+// The meshes here lie on the bare terrain; the pavements' kerb height is added where they are drawn.
+import { TERRAIN_GRID, terrainHeight as groundHeight, groundSlope, SIDEWALKS } from './terrain.js';
+import { KERB_HEIGHT } from './sidewalks.js';
+import { roadPaint } from './road-paint.js';
 
 // The terrain, with the surveyed streets draped over it as ribbons.
 
@@ -77,6 +80,63 @@ function appendRibbon(positions, indices, source, width, lift, carve) {
     ? (f) => carve(f.x, f.z, f.tx, f.tz, f.nx, f.nz, half)
     : () => [[-half, half]];
   appendStrips(positions, indices, ribbonFrame(source), spansAt, lift);
+}
+
+// The pavements (sidewalks.js): a calçada top each side of a road, with a granite kerb face
+// toward the road and a lip toward the open ground behind, cut wherever the pavement's band
+// meets another road (junctions) or a paved square.
+function pavementGeometries() {
+  const top = { positions: [], indices: [] };
+  const faces = { positions: [], indices: [] };
+  const lifted = (x, z) => SIDEWALKS.lift(x, z) > 0;
+  const quadStrip = (target, a, b, flipped) => {
+    // a and b: arrays of [x, y, z] along the run, one pair of rows
+    const base = target.positions.length / 3;
+    for (let i = 0; i < a.length; i++) target.positions.push(...a[i], ...b[i]);
+    for (let i = 0; i < a.length - 1; i++) {
+      const p = base + i * 2;
+      if (flipped) target.indices.push(p, p + 1, p + 2, p + 1, p + 3, p + 2);
+      else target.indices.push(p, p + 2, p + 1, p + 1, p + 2, p + 3);
+    }
+  };
+  for (const { street, half, walk } of SIDEWALKS.roads) {
+    if (!walk) continue;
+    const frame = ribbonFrame(street.points);
+    for (const side of [-1, 1]) {
+      let run = [];
+      const flush = () => {
+        if (run.length >= 2) {
+          const inner = run.map((r) => r.inner), outer = run.map((r) => r.outer);
+          const innerTop = inner.map(([x, y, z]) => [x, y + KERB_HEIGHT, z]);
+          const outerTop = outer.map(([x, y, z]) => [x, y + KERB_HEIGHT, z]);
+          // Wind every strip so its face points up (top) or out of the pavement (faces).
+          const [ax, , az] = innerTop[0], [bx, , bz] = outerTop[0], [cx, , cz] = innerTop[1];
+          const up = (bx - ax) * (cz - az) - (bz - az) * (cx - ax) < 0;
+          quadStrip(top, innerTop, outerTop, !up);
+          quadStrip(faces, inner.map(([x, y, z]) => [x, y + 0.02, z]), innerTop, up);
+          quadStrip(faces, outerTop, outer.map(([x, y, z]) => [x, y - 0.05, z]), up);
+        }
+        run = [];
+      };
+      for (const f of frame) {
+        const reach = (d) => [f.x + f.nx * side * d * f.miter, f.z + f.nz * side * d * f.miter];
+        const [mx, mz] = reach(half + walk / 2);
+        const [ix, iz] = reach(half + 0.25), [ox, oz] = reach(half + walk - 0.25);
+        if (!lifted(mx, mz) || !lifted(ix, iz) || !lifted(ox, oz)) { flush(); continue; }
+        const [ax, az] = reach(half), [bx, bz] = reach(half + walk);
+        run.push({ inner: [ax, groundHeight(ax, az), az], outer: [bx, groundHeight(bx, bz), bz] });
+      }
+      flush();
+    }
+  }
+  const geometry = ({ positions, indices }) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  };
+  return { top: geometry(top), faces: geometry(faces) };
 }
 
 function ribbonMesh(streets, y, material, name, carve) {
@@ -180,6 +240,30 @@ function buildGround(scene) {
     mesh.receiveShadow = true;
     group.add(mesh);
   });
+
+  const paint = roadPaint(STREETS, groundHeight);
+  const paintGeometry = new THREE.BufferGeometry();
+  paintGeometry.setAttribute('position', new THREE.BufferAttribute(paint.positions, 3));
+  paintGeometry.setIndex(paint.indices);
+  paintGeometry.computeVertexNormals();
+  const paintMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xe4e2da, roughness: 0.6, metalness: 0 });
+  paintMaterial.polygonOffset = true;
+  paintMaterial.polygonOffsetFactor = -2;
+  paintMaterial.polygonOffsetUnits = -2;
+  const markings = new THREE.Mesh(paintGeometry, paintMaterial);
+  markings.name = 'RoadMarkings';
+  markings.receiveShadow = true;
+  group.add(markings);
+
+  const pavement = pavementGeometries();
+  const pavementTop = new THREE.Mesh(pavement.top, createSettsMaterial());
+  pavementTop.name = 'Pavements';
+  pavementTop.receiveShadow = true;
+  group.add(pavementTop);
+  const kerbs = new THREE.Mesh(pavement.faces, new THREE.MeshStandardNodeMaterial({ color: 0xa8a59d, roughness: 0.85, metalness: 0 }));
+  kerbs.name = 'Kerbs';
+  kerbs.receiveShadow = true;
+  group.add(kerbs);
 
   const stairMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
   const stairs = new THREE.Mesh(stairGeometry(flights, groundHeight), stairMaterial);

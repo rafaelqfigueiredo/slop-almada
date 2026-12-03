@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { TERRAIN_GRID, groundHeight } from './terrain.js';
+// Draped on the bare terrain: pavements never rise inside a paved square (sidewalks.js).
+import { TERRAIN_GRID, terrainHeight as groundHeight } from './terrain.js';
 
 const AREA_HEIGHT = 0.07;
 const SEAM_PROBE = 0.1;

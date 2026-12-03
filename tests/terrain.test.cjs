@@ -14,7 +14,8 @@ const terrain = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'ut
     './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12, heights } },
     './street-geodata.js': { STREETS: [] },
     './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
-    './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
+    './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
+      './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
   }
 });
 
@@ -38,7 +39,8 @@ test('slopes too steep to climb are not walkable', () => {
         heights: Float32Array.from({ length: cols * rows }, (_, i) => 5 + (i % cols) * 6) } },
       './street-geodata.js': { STREETS: [] },
       './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
-    './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
+    './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
+      './stairs.js': { createStairIndex: () => ({ contains: () => false }) }
     }
   });
   assert.ok(steep.groundSlope(0, 0) > steep.MAX_WALKABLE_SLOPE);
@@ -52,6 +54,7 @@ test('cars may not drive into the water or up a stair flight, but steep land sta
       './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12, heights } },
       './street-geodata.js': { STREETS: [] },
       './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
+      './sidewalks.js': { createSidewalkIndex: () => ({ lift: () => 0, roads: [] }) },
       './stairs.js': { createStairIndex: () => ({ contains: (x, z) => x > 2 && x < 8 && z > -2 && z < 2 }) }
     }
   });

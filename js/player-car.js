@@ -31,6 +31,8 @@ const VERT_SCRATCH = { y: 0, verticalVel: 0, groundY: 0, grounded: true };
 const GRADE_PROBE = 2.0;
 const WATER_SURFACE = 0.08;
 const LAND_THUD = 2.5;
+const KERB_STEP = 0.08; // A rise this sudden in one substep is a kerb or a step edge...
+const KERB_BUMP = 0.7; // ...which lifts the car at most this fast (m/s).
 const SINK_SECONDS = 1.6;
 
 function driveSpeed(speed, throttle, dt, drive) {
@@ -72,7 +74,9 @@ function handbrakeGrip(grip, fullGrip, handbrake, drive = CAR_DRIVE) {
 // away (crests), land with the measured impact speed. Returns the impact (m/s, 0 in the air
 // and while rolling).
 function verticalStep(state, groundY, step, gravity = CAR_DRIVE.gravity) {
-  const terrainVel = (groundY - state.groundY) / step;
+  // A kerb is a step, not a ramp: the tyre rolls up it with a small bump rather than a launch.
+  const rise = groundY - state.groundY;
+  const terrainVel = rise > KERB_STEP ? Math.min(rise / step, KERB_BUMP) : rise / step;
   state.groundY = groundY;
   state.verticalVel -= gravity * step;
   state.y += state.verticalVel * step;
