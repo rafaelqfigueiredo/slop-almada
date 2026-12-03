@@ -25,6 +25,8 @@ Then open http://localhost:8000.
 - Touch: on-screen stick and jump button.
 - Gamepad: left stick walks, button A jumps, button Y cycles the camera.
 - Keys 1 to 3 or V change camera, N toggles sound, H hides the HUD.
+- The clock button (Now) follows the real time in Lisbon, and the Live button takes today's weather and wind from IPMA.
+  As URL parameters: `?time=now&weather=live` (or `?time=8:30&weather=rain`).
 - M opens the full-screen map (also the Map button), and M or Esc closes it.
   Drag to pan, scroll or pinch to zoom, click or tap to set a waypoint, then press T, use the Travel here button, or double-click to travel there.
   A waypoint inside a building or in the water moves to the nearest street.
@@ -151,6 +153,38 @@ Cars drive on the real streets, on the right, and park along the kerbs.
 `js/traffic.js` drives a small pool of cars near the camera over that graph: they ease through every corner on a short curve, keep a gap to the car ahead, cross a junction one at a time, brake for the player, the crowd and the tram, and stop at red lights.
 `js/parking.js` plans deterministic parallel-parking spots where the width allows them, away from junctions, trees, buildings and the tram, and `js/parked-cars.js` plants those and the cars in the mapped car parks, about 3300 parked cars, as static instanced meshes with the buildings' own colliders, so nobody walks through them.
 The bodies (`js/car-model.js`) are a hatchback, a sedan, a small van and a city bus in the tram's box-built style, painted per instance from an everyday Portuguese palette; headlights and taillights come on with the night on the cars being driven.
+
+## A living city
+
+The crowd uses the places the data maps (`js/crowd-activities.js`, run by `js/crowd.js`):
+
+- **Places:** people sit at the esplanada tables while the café is open (by its real opening hours where OpenStreetMap has them) and on the benches.
+- **Stops:** they wait at the bus stops, the tram platforms and the Cacilhas ferry terminal, and board when a bus, tram or ferry calls, while others get off.
+- **Children and players:** children play in the playgrounds, there are games on the pitches in the evening, and parents gather at the school gates at drop-off and pick-up.
+- **Shops:** people go in and out of the open shops.
+- **Crossings:** walkers cross the road at the mapped crossings, after a gap in the traffic, or on the cars' red at a signalled junction.
+
+The day has a rhythm:
+
+- **By the hour:** crowd and traffic follow the time of day (`hourDensity` in `js/crowd-zones.js`): rush hours at 8 and 18, a busy lunch, near-empty streets at 3:00, and calmer Sundays.
+- **Markets:** the mapped markets fill their streets on weekday mornings.
+- **Bells:** the mapped churches strike the hour from 8:00 to 22:00.
+- **Special vehicles** (`js/traffic.js`):
+  - morning delivery vans stop in the lane with their hazards on;
+  - a rubbish truck goes round the mapped ecopontos at night;
+  - now and then an ambulance with its siren heads for one of the mapped hospitals;
+  - a bad crash brings a police car.
+- **Rain:** in rain, fewer people are out, most open umbrellas, the stops fill up, and the esplanadas, benches, playgrounds and pitches empty.
+
+`js/city-life.js` adds the small life:
+
+- gulls over the river by Cacilhas;
+- sailboats and a cargo ship on the Tagus;
+- laundry drying on the house fronts of Almada Velha, swinging in the wind;
+- cats in Almada Velha's streets, and dogs (and barking) in the mapped parks.
+
+Sounds are synthesised in `js/audio-events.js`: the bells, gulls, the ferry's horn as it leaves, bus doors, sirens, café chatter and children playing.
+None of these people, animals or vehicles has a name.
 
 ## Regenerating the data
 
