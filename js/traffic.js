@@ -41,7 +41,7 @@ const BUS_MIN_WIDTH = 7;
 const BUS_COLOR = 0xe8b818;
 const BUS_DWELL = 7; // Seconds at each stop.
 
-function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [], onBusStop = null }) {
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null, signals = null, busStops = [], onBusStop = null, busyness = () => 1 }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
@@ -437,7 +437,9 @@ function createTraffic(scene, { streets, carve, tram, network = null, audio = nu
     displacedList.length = 0;
     if (displaced) displaced(displacedList);
     camera.getWorldDirection(cameraForward);
-    const attempts = active.length < MAX_CARS * 0.5 ? SPAWN_ATTEMPTS * 2 : SPAWN_ATTEMPTS;
+    // As many cars as the hour brings (busyness, 0..1 of the pool).
+    const cap = MAX_CARS * Math.max(0.15, Math.min(1, busyness()));
+    const attempts = active.length >= cap ? 0 : active.length < cap * 0.5 ? SPAWN_ATTEMPTS * 2 : SPAWN_ATTEMPTS;
     for (let i = 0; i < attempts; i++) trySpawn(camera);
 
     for (let i = active.length - 1; i >= 0; i--) {

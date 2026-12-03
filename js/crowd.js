@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { PersonCrowd, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
 import { Ragdoll, RAGDOLL_POINTS, createMover, vehicleShape, moverLocal } from './ragdoll.js';
 import { buildWalkNetwork } from './crowd-network.js';
-import { densityAt, timeDensity } from './crowd-zones.js';
+import { densityAt as zoneDensity, timeDensity, hourDensity, marketBoost } from './crowd-zones.js';
 import { createPerson } from './crowd-people.js';
 import { createBagMesh } from './crowd-bags.js';
 import { createClearanceField, createSpatialIndex } from './pigeon-placement.js';
@@ -47,6 +47,7 @@ const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b
 // Activities: people who sit, stand or mill about at a spot for a while (crowd-activities.js gives the spots), go in
 // at a door, board a bus or get off one. A person at an activity leaves the walk network until it ends, then walks on.
 const ACTIVITY_ATTEMPTS = 6;
+const weekday = new Date().getDay();
 const ACTIVITY_RANGE = 120;
 const BOARD_TIMEOUT = 9;
 
@@ -77,6 +78,9 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   const separation = new Map();
 
   const walkable = (x, z) => isWalkable(x, z) && field.clearance(x, z) >= MIN_CLEARANCE;
+  let hour = 13;
+  // Where people gather: the busy zones, and the markets on their mornings.
+  const densityAt = (x, z) => Math.min(1, zoneDensity(x, z) + marketBoost(x, z, hour, weekday));
 
   // The mapped crossings along each road edge (both directions), as distances along it: walkers may step across
   // there, after a gap in the traffic or, at a signalled junction, on the cars' red (crossingClear).
@@ -235,7 +239,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
 
   // ----------------------------------------------------------------------------------------------
   // Activities
-  let hour = 13, doorTimer = 0;
+  let doorTimer = 0;
   let spotsNear = activities ? createSpatialIndex(activities.spots, 40) : null;
   function setActivities(next) { activities = next; spotsNear = createSpatialIndex(next.spots, 40); }
 
@@ -781,7 +785,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     player.speed = Math.abs(playerState.speed || 0);
     gatherMovers(dt);
     player.driving = movers.length > 0;
-    state.targetTime = timeDensity(presetId);
+    // By the clock when the crowd has one (the hour's curve, today's weekday), else by the lighting preset.
+    state.targetTime = hourDensity(hourOf(), weekday);
     state.time += (state.targetTime - state.time) * Math.min(1, dt * POPULATION_EASE);
     forwardOf(camera, cameraForward);
     buildVehicleBoxes();
@@ -789,8 +794,8 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     const cx = camera.position.x, cz = camera.position.z;
     const attempts = active.length < POOL_SIZE * 0.5 ? SPAWN_ATTEMPTS * 3 : SPAWN_ATTEMPTS;
     for (let i = 0; i < attempts; i++) trySpawn(camera, time);
+    hour = hourOf();
     if (activities) {
-      hour = hourOf();
       for (let i = 0; i < ACTIVITY_ATTEMPTS; i++) trySpawnActivity(camera, time);
       doorTimer -= dt;
       if (doorTimer <= 0) { doorTimer = 0.5; useDoors(camera); }

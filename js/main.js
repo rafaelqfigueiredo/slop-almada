@@ -43,6 +43,8 @@ import { planBusStops, buildBusStops } from './bus-stops.js';
 import { buildCityFeatures, planLotSpots } from './city-features.js';
 import { createFerries } from './ferries.js';
 import { buildActivitySpots } from './crowd-activities.js';
+import { hourDensity, setMarkets } from './crowd-zones.js';
+import { createCityLife } from './city-life.js';
 import { hoursFor } from './opening-hours.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
@@ -269,6 +271,7 @@ async function initApp() {
   controllerManager.movingObstacles.push(tram);
   const traffic = createTraffic(scene, {
     signals: signalPlan,
+    busyness: () => 0.2 + 0.8 * hourDensity(lightingSystem.hour, new Date().getDay()),
     busStops: busStops.stops,
     onBusStop: (id, bus) => onBusStop?.(id, bus),
     network: roadNetwork, tram, audio: audioSystem,
@@ -384,12 +387,22 @@ async function initApp() {
   crowd.setActivities(buildActivitySpots({
     props: streetProps.props, busStops: busStops.stops, tramStops: TRAM_STOPS, ferryTerminal, city: CITY, shopDoors, groundHeight, cafeHours
   }));
+  // The small life: bells, gulls, boats, laundry in Almada Velha, cats and dogs (city-life.js).
+  setMarkets(PLACES.filter((p) => p.kind === 'market'));
+  const velhaPoints = [];
+  for (let x = -560; x <= -40; x += 9) for (let z = -290; z <= 230; z += 9) if (Math.hypot(x + 300, z + 30) < 260) velhaPoints.push([x, z]);
+  const cityLife = createCityLife(scene, {
+    churches: PLACES.filter((p) => p.kind === 'church'), parks: PLACES.filter((p) => p.kind === 'park'),
+    isWater, isWalkable, groundHeight, bounds: WORLD_BOUNDS, audio: audioSystem, waterLevel: WATER_LEVEL,
+    laundrySpots: facadeSpots(REAL_BUILDINGS, STREETS, velhaPoints)
+  });
   // Boarding and getting off: buses at their stops, trams at the platforms, the ferry at Cacilhas.
   const onBusStop = (stopId, bus) => {
     const stop = busStops.stops[stopId];
     if (!stop) return;
     const doorX = bus.x + Math.sin(bus.heading) * 4, doorZ = bus.z + Math.cos(bus.heading) * 4;
     crowd.board(`bus:${stopId}`, doorX, doorZ);
+    audioSystem.emit('airHiss', { x: doorX, y: groundHeight(doorX, doorZ) + 1, z: doorZ, seed: stopId }, { range: 45 });
     crowd.alight(stop.x, stop.z, Math.floor(Math.random() * 3), elapsed, stop.heading + Math.PI);
   };
   const tramCalls = new Map();
@@ -408,6 +421,7 @@ async function initApp() {
     }
     for (const f of ferries.ferries) {
       const berthed = f.state && !f.state.moving;
+      if (!berthed && f.called) audioSystem.emit('shipHorn', { x: f.mesh.position.x, y: 8, z: f.mesh.position.z, seed: 1 }, { range: 1200 });
       if (berthed && !f.called && ferryTerminal) {
         crowd.board('ferry', f.state.x, f.state.z);
         f.alighting = 10;
@@ -1076,7 +1090,7 @@ async function initApp() {
   }
 
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { scene, busStops, ferries, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
+  globalThis.__almada = { cityLife, scene, busStops, ferries, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
 
   renderControlHints();
   selectCamera('chase', true);
@@ -1193,6 +1207,7 @@ async function initApp() {
     tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     ferries.update(dt);
     updateStops();
+    cityLife.update(dt, lightingSystem.hour, controllerManager.getActiveEntity().position, 0.3);
     signalPlan.tick(dt);
     signalHeads.update(signalPlan.time);
     traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');

@@ -41,4 +41,24 @@ function densityAt(x, z) {
 
 const timeDensity = (presetId) => TIME_DENSITY[presetId] ?? 1;
 
-export { ZONES, BASE_DENSITY, densityAt, timeDensity };
+// How busy the streets are through the day, 0..1 (by the hour, linearly between): near empty before dawn, the
+// morning rush, lunch, the evening rush and the café evening; Sundays sleep late and stay calmer.
+const WEEKDAY_CURVE = [0.08, 0.06, 0.05, 0.05, 0.06, 0.12, 0.3, 0.7, 1, 0.85, 0.7, 0.75, 0.95, 1, 0.8, 0.72, 0.78, 0.95, 1, 0.9, 0.7, 0.55, 0.38, 0.2];
+const SUNDAY_CURVE = [0.12, 0.1, 0.08, 0.06, 0.05, 0.06, 0.1, 0.18, 0.3, 0.45, 0.6, 0.7, 0.75, 0.75, 0.65, 0.65, 0.7, 0.75, 0.72, 0.62, 0.5, 0.38, 0.25, 0.15];
+function hourDensity(hour, weekday = 1) {
+  const curve = weekday === 0 ? SUNDAY_CURVE : WEEKDAY_CURVE;
+  const h = ((hour % 24) + 24) % 24, i = Math.floor(h), f = h - i;
+  return curve[i] * (1 - f) + curve[(i + 1) % 24] * f;
+}
+
+// Markets (popular places of kind market): crowded mornings, Monday to Saturday.
+const MARKETS = [];
+const setMarkets = (list) => { MARKETS.length = 0; MARKETS.push(...list); };
+function marketBoost(x, z, hour, weekday) {
+  if (weekday === 0 || hour < 7 || hour > 13.5) return 0;
+  let boost = 0;
+  for (const m of MARKETS) boost = Math.max(boost, 0.8 * (1 - smoothstep(40, 140, Math.hypot(x - m.x, z - m.z))));
+  return boost;
+}
+
+export { ZONES, BASE_DENSITY, densityAt, timeDensity, hourDensity, setMarkets, marketBoost };

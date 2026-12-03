@@ -359,6 +359,93 @@ function tramHum(ctx, seed) {
   }, 0.5);
 }
 
+// A church bell: a low strike with the bell's inharmonic partials (hum, prime, tierce, quint, nominal) and a long ring.
+function churchBell(ctx, seed) {
+  const random = randomSource(seed);
+  const base = 196 + random() * 30;
+  const partials = [[0.5, 0.5, 0.35], [1, 1, 0.55], [1.2, 0.45, 0.8], [1.5, 0.3, 0.9], [2, 0.5, 1.1], [2.6, 0.18, 1.6]];
+  return makeBuffer(ctx, 4.5, (t) => {
+    const attack = 1 - Math.exp(-t * 900);
+    let sound = 0;
+    for (const [ratio, level, decay] of partials) sound += Math.sin(TAU * base * ratio * t + ratio) * level * Math.exp(-t * decay);
+    return sound * attack * (1 + 0.15 * Math.sin(TAU * 2.2 * t));
+  }, 0.5);
+}
+
+// A gull's cry: a falling, rasping call, two or three in a row.
+function gullCry(ctx, seed) {
+  const random = randomSource(seed);
+  const calls = Array.from({ length: 2 + Math.floor(random() * 2) }, (_, i) => ({ start: i * (0.32 + random() * 0.1), length: 0.22 + random() * 0.12, pitch: 1500 + random() * 400 }));
+  let phase = 0;
+  return makeBuffer(ctx, 1.3, (t) => {
+    let sample = 0;
+    for (const call of calls) {
+      const local = t - call.start;
+      if (local < 0 || local > call.length) continue;
+      const progress = local / call.length;
+      const f = call.pitch * (1.15 - 0.45 * progress);
+      phase += TAU * f / ctx.sampleRate;
+      const env = Math.sin(Math.PI * progress) ** 0.8;
+      const rasp = 1 + 0.6 * Math.sin(TAU * 95 * local);
+      sample += (Math.sin(phase) + 0.5 * Math.sin(2 * phase) + 0.25 * Math.sin(3 * phase)) * env * rasp * 0.5;
+    }
+    return sample;
+  }, 0.5);
+}
+
+// A ship's horn: a long low chord.
+function shipHorn(ctx, seed) {
+  const random = randomSource(seed);
+  const base = 92 + random() * 8;
+  return makeBuffer(ctx, 3.2, (t) => {
+    const env = Math.min(1, t / 0.15) * Math.min(1, (3.2 - t) / 0.4);
+    let sound = 0;
+    for (const [ratio, level] of [[1, 1], [2, 0.6], [3, 0.4], [4, 0.25], [1.26, 0.7], [2.52, 0.35]]) sound += Math.sin(TAU * base * ratio * t) * level;
+    return sound * env * 0.35;
+  }, 0.5);
+}
+
+// Doors on air: a hiss falling away, with a thump at the end.
+function airHiss(ctx, seed) {
+  const random = randomSource(seed);
+  let low = 0;
+  return makeBuffer(ctx, 1.1, (t) => {
+    const noise = random() * 2 - 1;
+    low += (noise - low) * 0.5;
+    const hiss = (noise - low) * Math.exp(-t * 3) * Math.min(1, t / 0.02);
+    const thump = t > 0.8 ? Math.sin(TAU * 70 * (t - 0.8)) * Math.exp(-(t - 0.8) * 25) : 0;
+    return hiss * 0.6 + thump;
+  }, 0.5);
+}
+
+// A two-tone siren (the European hi-lo), a few cycles.
+function siren(ctx, seed) {
+  let phase = 0;
+  return makeBuffer(ctx, 3, (t) => {
+    const f = Math.floor(t / 0.5) % 2 ? 440 : 587;
+    phase += TAU * f / ctx.sampleRate;
+    return (Math.sin(phase) + 0.3 * Math.sin(3 * phase)) * 0.5 * Math.min(1, t / 0.05, (3 - t) / 0.05);
+  }, 0.5);
+}
+
+// A dog's bark or two.
+function bark(ctx, seed) {
+  const random = randomSource(seed);
+  const barks = [0, 0.32 + random() * 0.1].slice(0, random() < 0.6 ? 2 : 1);
+  let phase = 0;
+  return makeBuffer(ctx, 0.75, (t) => {
+    let sample = 0;
+    for (const at of barks) {
+      const local = t - at;
+      if (local < 0 || local > 0.16) continue;
+      const f = 420 + 300 * Math.exp(-local * 30);
+      phase += TAU * f / ctx.sampleRate;
+      sample += (Math.sin(phase) + 0.6 * Math.sin(2 * phase) + (random() * 2 - 1) * 0.5) * Math.sin(Math.PI * local / 0.16);
+    }
+    return sample * 0.6;
+  }, 0.5);
+}
+
 export function createEventResources(ctx, resources) {
   const speakers = [
     { pitch: 99, formants: 0.88, breath: 0.06 }, { pitch: 119, formants: 0.94, breath: 0.10 },
@@ -380,6 +467,12 @@ export function createEventResources(ctx, resources) {
     gusts: gustBuffer(ctx),
     tramBells: [301, 302].map((seed) => tramBell(ctx, seed)),
     tramHums: [311, 312].map((seed) => tramHum(ctx, seed)),
+    churchBells: [701, 702].map((seed) => churchBell(ctx, seed)),
+    gulls: [711, 712, 713].map((seed) => gullCry(ctx, seed)),
+    shipHorn: shipHorn(ctx, 721),
+    airHiss: airHiss(ctx, 731),
+    siren: siren(ctx, 741),
+    barks: [751, 752].map((seed) => bark(ctx, seed)),
     signalTick: signal(ctx, false),
     signalWalk: signal(ctx, true)
   };
@@ -387,9 +480,9 @@ export function createEventResources(ctx, resources) {
 
 export function playEvent(ctx, resources, kind, output, options = {}) {
   const random = randomSource(options.seed);
-  const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime));
+  const start = Math.max(ctx.currentTime, finite(options.when, ctx.currentTime + finite(options.delay, 0)));
   const intensity = clamp(finite(options.intensity, 1));
-  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, flutter: 0.5, tramBell: 0.3, tramHum: 0.16 };
+  const levels = { footstep: 0.22, talk: 0.065, horn: 0.23, signal: 0.13, crash: 0.35, flutter: 0.5, tramBell: 0.3, tramHum: 0.16, churchBell: 0.32, gull: 0.2, shipHorn: 0.45, airHiss: 0.18, siren: 0.22, bark: 0.25 };
   if (!Object.hasOwn(levels, kind) || intensity === 0) return { endTime: start, dispose() {} };
   const gain = ctx.createGain();
   gain.gain.value = intensity * levels[kind];
@@ -461,6 +554,18 @@ export function playEvent(ctx, resources, kind, output, options = {}) {
     play(resources.horns[Math.floor(random() * resources.horns.length)], start, 0.94 + random() * 0.12);
   } else if (kind === 'tramBell') {
     play(resources.tramBells[Math.floor(random() * resources.tramBells.length)], start, 0.97 + random() * 0.06);
+  } else if (kind === 'churchBell') {
+    play(resources.churchBells[Math.floor(random() * resources.churchBells.length)], start);
+  } else if (kind === 'gull') {
+    play(resources.gulls[Math.floor(random() * resources.gulls.length)], start, 0.9 + random() * 0.2);
+  } else if (kind === 'shipHorn') {
+    play(resources.shipHorn, start);
+  } else if (kind === 'airHiss') {
+    play(resources.airHiss, start, 0.95 + random() * 0.1);
+  } else if (kind === 'siren') {
+    play(resources.siren, start);
+  } else if (kind === 'bark') {
+    play(resources.barks[Math.floor(random() * resources.barks.length)], start, 0.85 + random() * 0.3);
   } else if (kind === 'tramHum') {
     play(resources.tramHums[Math.floor(random() * resources.tramHums.length)], start);
   } else if (kind === 'crash') {
