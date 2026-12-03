@@ -37,6 +37,8 @@ import { buildStreetFurniture } from './street-furniture.js';
 import { createTraffic } from './traffic.js';
 import { createDriveGames } from './drive-games.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildCitySigns } from './city-signs.js';
+import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
 import { pavementWidth } from './sidewalks.js';
@@ -210,6 +212,8 @@ async function initApp() {
   cityBlocks.colliders.push(...furniture.colliders);
   const landmarks = buildLandmarks(scene, { heightAt: groundHeight, streets: STREETS, avoid: (x, z, r) => tramCorridor.contains(x, z, r) });
   cityBlocks.colliders.push(...landmarks.colliders);
+  // Real street-name plaques, door numbers and building names (OpenStreetMap only).
+  buildCitySigns(scene, { streets: STREETS, buildings: REAL_BUILDINGS, city: CITY, groundHeight });
   markInit('parked');
 
   // 4. Initialize the player controller & camera system
@@ -967,7 +971,7 @@ async function initApp() {
   }
 
   // Read-only diagnostics for automated play-testing (position, speed, mode, pool sizes).
-  globalThis.__almada = { controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
+  globalThis.__almada = { scene, controllerManager, cameraSystem, lightingSystem, traffic, crowd, places: PLACES, driveGames, beacon, streetProps, trees };
 
   renderControlHints();
   selectCamera('chase', true);
