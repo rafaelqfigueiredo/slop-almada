@@ -163,7 +163,9 @@ class CameraSystem {
   }
 
   update(dt, elapsed) {
-    const entity = this.controllerManager.getPlayer();
+    const entity = this.controllerManager.getActiveEntity
+      ? this.controllerManager.getActiveEntity()
+      : this.controllerManager.getPlayer();
     const desiredPos = this._desiredPos;
     const desiredLook = this._desiredLook;
 
@@ -180,8 +182,9 @@ class CameraSystem {
     // opens as the entity speeds up (and narrows as it slows down)
     this.smoothedSpeed += (Math.abs(entity.speed) - this.smoothedSpeed) * (1 - Math.exp(-dt * 3.0));
     const preset = this.getActivePreset();
+    // Driving widens harder and further than running (entity.speedFov / speedFovMax, player-car.js).
     const speedFov = this.activePresetId === 'chase' || this.activePresetId === 'action'
-      ? Math.min(SPEED_FOV_MAX, this.smoothedSpeed * SPEED_FOV) : 0;
+      ? Math.min(entity.speedFovMax ?? SPEED_FOV_MAX, this.smoothedSpeed * (entity.speedFov ?? SPEED_FOV)) : 0;
     if (Math.abs(this.camera.fov - (preset.fov + speedFov)) > 0.02) {
       this.camera.fov = preset.fov + speedFov;
       this.camera.updateProjectionMatrix();
@@ -228,7 +231,7 @@ class CameraSystem {
 
       case 'pov': {
         const fwdOffset = 0.35;
-        const eyeY = 1.68;
+        const eyeY = entity.eyeHeight ?? 1.68;
 
         desiredPos.set(
           entity.position.x + Math.sin(entity.heading) * fwdOffset,

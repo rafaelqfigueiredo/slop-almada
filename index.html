@@ -26,6 +26,7 @@
   <link rel="modulepreload" href="./js/sky.js" />
   <link rel="modulepreload" href="./js/sky-params.js" />
   <link rel="modulepreload" href="./js/rain-audio.js" />
+  <link rel="modulepreload" href="./js/drive-audio.js" />
   <link rel="modulepreload" href="./js/sky-model.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
   <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
@@ -73,6 +74,7 @@
   <link rel="modulepreload" href="./js/pedestrians.js" />
   <link rel="modulepreload" href="./js/ragdoll.js" />
   <link rel="modulepreload" href="./js/controllers.js" />
+  <link rel="modulepreload" href="./js/player-car.js" />
   <link rel="modulepreload" href="./js/touch-controls.js" />
   <link rel="modulepreload" href="./js/gamepad-controls.js" />
   <link rel="modulepreload" href="./js/cameras.js" />
@@ -244,7 +246,10 @@
     </div>
     <p class="touch-look-hint">Drag to look · Pinch to zoom</p>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
-      <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false">
+      <button id="touch-enter" class="touch-action" data-touch-action="enter" type="button" aria-label="Enter the car" aria-pressed="false" hidden>
+        <span aria-hidden="true">⇆</span><span data-touch-label="enter">Drive</span>
+      </button>
+      <button id="touch-up" class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false">
         <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
       </button>
     </div>

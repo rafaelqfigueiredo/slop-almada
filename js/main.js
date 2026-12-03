@@ -184,10 +184,48 @@ async function initApp() {
   });
   const tram = new TramSystem({ scene, streets: STREETS, heightAt: groundHeight, audio: audioSystem });
   controllerManager.movingObstacles.push(tram);
-  const traffic = createTraffic(scene, { network: roadNetwork, tram });
+  const traffic = createTraffic(scene, {
+    network: roadNetwork, tram, audio: audioSystem,
+    displaced: (out) => parkedCars.displacedSpots(out)
+  });
   controllerManager.movingObstacles.push(traffic);
-  const crowd = createCrowd(scene, { streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable, shops: SHOPS, places: PLACES, tram, traffic });
+  const drivenCarBox = { x: 0, z: 0, fx: 0, fz: 1, hl: 0, hw: 0, urgency: 0 };
+  const crowd = createCrowd(scene, {
+    streets: STREETS, colliders: cityBlocks.colliders, groundHeight, isWater, isWalkable,
+    shops: SHOPS, places: PLACES, tram, traffic,
+    playerVehicle: () => {
+      if (controllerManager.mode !== 'drive') return null;
+      const car = controllerManager.car;
+      const speed = Math.abs(car.speed);
+      drivenCarBox.x = car.position.x;
+      drivenCarBox.z = car.position.z;
+      drivenCarBox.fx = Math.sin(car.heading);
+      drivenCarBox.fz = Math.cos(car.heading);
+      drivenCarBox.hl = car.body.halfLength + 1.4 + speed * 1.5;
+      drivenCarBox.hw = car.body.halfWidth + 0.7;
+      drivenCarBox.urgency = Math.min(4.5, speed * 0.3);
+      return drivenCarBox;
+    }
+  });
   traffic.setCrowd(crowd);
+
+  controllerManager.setDriving({
+    parkedCars,
+    onEvent: (kind, value, car) => {
+      const at = { x: car.position.x, y: car.position.y + 0.6, z: car.position.z, seed: value * 13.7, id: car };
+      if (kind === 'crash') {
+        audioSystem.emit('crash', at, { range: 60, intensity: Math.min(1, value / 10), severity: Math.min(1, value / 12) });
+      } else if (kind === 'land') {
+        audioSystem.emit('crash', at, { range: 40, intensity: Math.min(0.6, 0.15 + value * 0.03), severity: 0.2 });
+      } else if (kind === 'splash') {
+        audioSystem.splash();
+        showToast('Into the Tejo! The ferry crew fishes you out...');
+      } else if (kind === 'blocked-exit') {
+        showToast('The doors will not open here - find a clearer spot');
+      }
+    },
+    onModeChange: () => refreshControlHints(true)
+  });
   markInit('controllers');
 
   // Static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters (scene-culling.js)
@@ -202,6 +240,7 @@ async function initApp() {
   const dynamicRoots = [
     scene.getObjectByName('StoreClusteredLights'),
     controllerManager.player.mesh,
+    controllerManager.car.mesh,
     tram.vehiclesGroup,
     traffic.group
   ];
@@ -290,9 +329,33 @@ async function initApp() {
   const elControlsHint = document.getElementById('hud-controls-hint');
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, { onCycleCamera: cycleCamera });
 
-  const controlHints = [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit'], [['M'], 'Map'], [['T'], 'Travel']];
+  const CONTROL_HINTS = {
+    walk: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit'], [['M'], 'Map'], [['T'], 'Travel']],
+    nearCar: [[['F'], 'Take the car'], [['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['M'], 'Map']],
+    drive: [[['W', 'S'], 'Throttle / Brake'], [['A', 'D'], 'Steer'], [['Space'], 'Handbrake'], [['F'], 'Get out'], [['Drag'], 'Orbit'], [['M'], 'Map']]
+  };
+  const touchEnterBtn = document.getElementById('touch-enter');
+  const touchUpBtn = document.getElementById('touch-up');
+  let activeHints = null;
 
-  function renderControlHints() {
+  function refreshControlHints(force = false) {
+    const driving = controllerManager.mode === 'drive';
+    const hints = driving ? CONTROL_HINTS.drive : controllerManager.nearSpot ? CONTROL_HINTS.nearCar : CONTROL_HINTS.walk;
+    if (touchEnterBtn) touchEnterBtn.hidden = !driving && !controllerManager.nearSpot;
+    if (hints === activeHints && !force) return;
+    activeHints = hints;
+    if (touchEnterBtn) {
+      touchEnterBtn.querySelector('[data-touch-label="enter"]').textContent = driving ? 'Exit' : 'Drive';
+      touchEnterBtn.setAttribute('aria-label', driving ? 'Get out of the car' : 'Take the car');
+    }
+    if (touchUpBtn) {
+      touchUpBtn.querySelector('[data-touch-label="up"]').textContent = driving ? 'Drift' : 'Jump';
+      touchUpBtn.setAttribute('aria-label', driving ? 'Handbrake' : 'Jump');
+    }
+    renderControlHints(hints);
+  }
+
+  function renderControlHints(controlHints = CONTROL_HINTS.walk) {
     if (!elControlsHint) return;
     const items = controlHints.map(([keys, action]) => {
       const item = document.createElement('span');
@@ -440,7 +503,7 @@ async function initApp() {
     places: MAP_PLACES.filter((place) => place.kind === 'district'),
     popularPlaces: PLACES,
     tram: { rails: TRAM_RAILS, stops: TRAM_STOPS, trams: () => tram.tramPositions() },
-    player: () => controllerManager.player,
+    player: () => controllerManager.getActiveEntity(),
     heightAt: (x, z) => controllerManager.getGroundHeight(x, z),
     onTravel: (waypoint) => travelTo(waypoint)
   });
@@ -654,15 +717,16 @@ async function initApp() {
     elapsed += dt;
 
     gamepadControls.update(dt);
-    tram.update(dt, cameraSystem.camera, controllerManager.player.position);
-    traffic.update(dt, cameraSystem.camera, controllerManager.player.position);
+    tram.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
+    traffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position, controllerManager.mode === 'drive');
     controllerManager.update(dt);
+    refreshControlHints();
     cameraSystem.update(dt, elapsed);
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     trees.update(cameraSystem.camera);
-    pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer());
-    crowd.update(dt, elapsed, cameraSystem.camera, controllerManager.getPlayer(), lightingSystem.activePresetId);
+    pigeons.update(dt, elapsed, cameraSystem.camera, controllerManager.getActiveEntity());
+    crowd.update(dt, elapsed, cameraSystem.camera, controllerManager.getActiveEntity(), lightingSystem.activePresetId);
     lightingSystem.update(cameraSystem.currentPos, dt);
     colorGrade.update();
     const sky = lightingSystem.skyState();

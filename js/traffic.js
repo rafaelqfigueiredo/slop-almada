@@ -34,7 +34,7 @@ const BODY_SHARE = [0.5, 0.9, 1]; // hatchback, sedan, van
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function createTraffic(scene, { streets, carve, tram, network = null }) {
+function createTraffic(scene, { streets, carve, tram, network = null, audio = null, displaced = null }) {
   if (!network) network = buildRoadNetwork(streets, { carve });
   for (const node of network.nodes) node.junction = node.edges.filter((e) => !e.escape).length >= 3;
   const random = mulberry32(20261202);
@@ -71,13 +71,15 @@ function createTraffic(scene, { streets, carve, tram, network = null }) {
   const cars = Array.from({ length: MAX_CARS }, () => ({
     active: false, edge: null, s: 0, speed: 0,
     transition: null, claim: null, body: 0, colorHex: 0xffffff,
-    x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0
+    x: 0, z: 0, y: 0, heading: 0, pitch: 0, waited: 0, stalled: 0, honk: 0
   }));
   const idle = [...cars];
   const active = [];
   const state = { activeCount: 0 };
   let crowdWalkers = null;
   let player = null;
+  let playerIsCar = false;
+  const displacedList = [];
 
   const lanePoint = (edge, s, out) => {
     const a = network.nodes[edge.from];
@@ -154,7 +156,9 @@ function createTraffic(scene, { streets, carve, tram, network = null }) {
       const oncoming = fx * Math.sin(other.heading) + fz * Math.cos(other.heading) < -0.2;
       consider(other.x, other.z, oncoming ? 0.95 : HAZARD_HALF_WIDTH + 0.4, bodies[other.body].halfLength + FOLLOW_GAP);
     }
-    if (player) consider(player.x, player.z, HAZARD_HALF_WIDTH, PERSON_MARGIN);
+    // The driven player car is wider and longer than a walker; brake earlier for it.
+    if (player) consider(player.x, player.z, HAZARD_HALF_WIDTH + (playerIsCar ? 1.0 : 0), PERSON_MARGIN + (playerIsCar ? 1.6 : 0));
+    for (const spot of displacedList) consider(spot.x, spot.z, HAZARD_HALF_WIDTH + 0.6, spot.halfLength + 1);
     if (crowdWalkers) {
       for (const walker of crowdWalkers) {
         if (walker.active) consider(walker.x, walker.z, WALKER_HALF_WIDTH, PERSON_MARGIN);
@@ -321,6 +325,7 @@ function createTraffic(scene, { streets, carve, tram, network = null }) {
     car.speed = hit.edge.speed * 0.6;
     car.waited = 0;
     car.stalled = 0;
+    car.honk = 0;
     car.claim = null;
     place(car, hit.edge, s);
     car.active = true;
@@ -363,8 +368,23 @@ function createTraffic(scene, { streets, carve, tram, network = null }) {
     }
   }
 
-  function update(dt, camera, playerPosition) {
+  // A driver boxed in behind the player's car leans on the horn after a moment.
+  function honkAt(car, dt) {
+    car.honk -= dt;
+    if (!audio || !playerIsCar || car.stalled < 0.8 || car.honk > 0) return;
+    const dx = player.x - car.x, dz = player.z - car.z;
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    const along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+    if (along < 1 || along > 13 || Math.abs(across) > 3) return;
+    car.honk = 2.2 + random() * 3.5;
+    audio.emit('horn', { x: car.x, y: car.y + 0.8, z: car.z, seed: car.x * 7 + car.z, id: car }, { range: 60, intensity: 0.9 });
+  }
+
+  function update(dt, camera, playerPosition, playerDriving = false) {
     player = playerPosition;
+    playerIsCar = playerDriving;
+    displacedList.length = 0;
+    if (displaced) displaced(displacedList);
     camera.getWorldDirection(cameraForward);
     const attempts = active.length < MAX_CARS * 0.5 ? SPAWN_ATTEMPTS * 2 : SPAWN_ATTEMPTS;
     for (let i = 0; i < attempts; i++) trySpawn(camera);
@@ -374,6 +394,7 @@ function createTraffic(scene, { streets, carve, tram, network = null }) {
       const dx = car.x - camera.position.x, dz = car.z - camera.position.z;
       const distance = Math.hypot(dx, dz);
       car.stalled = car.speed < 0.05 ? car.stalled + dt : 0;
+      honkAt(car, dt);
       const unseen = distance > NO_POP_RANGE || (dx * cameraForward.x + dz * cameraForward.z) / (distance || 1) < -0.1;
       if (distance > DESPAWN_RANGE || (car.stalled > 25 && unseen) || !advance(car, dt)) despawn(car);
     }

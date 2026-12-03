@@ -59,6 +59,12 @@ function isWalkable(x, z) {
   return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && (groundSlope(x, z) <= MAX_WALKABLE_SLOPE || STAIRS.contains(x, z));
 }
 
+// Where a car's wheels may roll: dry land that is not a stair flight. Grades are left to the
+// drive physics (gravity makes the cliffs unclimbable), so only water and steps are walls.
+function isDrivable(x, z) {
+  return groundHeight(x, z) >= SHORE_HEIGHT && !STAIRS.contains(x, z);
+}
+
 // Where a building stands: the lowest ground under its outline, never under the water line
 function lowestGroundUnder(polygons) {
   let lowest = Infinity;
@@ -70,5 +76,5 @@ function lowestGroundUnder(polygons) {
 
 export {
   TERRAIN_GRID, WATER_LEVEL, SEABED, MAX_WALKABLE_SLOPE,
-  groundHeight, groundSlope, isWater, isWalkable, lowestGroundUnder
+  groundHeight, groundSlope, isWater, isWalkable, isDrivable, lowestGroundUnder
 };

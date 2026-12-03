@@ -3,6 +3,7 @@ import { createEventResources, playEvent, createWindVoice, createCooVoice } from
 import { CityAudioSources } from './audio-sources.js';
 import { CityAcoustics } from './audio-acoustics.js';
 import { createRainVoice } from './rain-audio.js';
+import { createEngineVoice } from './drive-audio.js';
 
 const COO_RANGE = 30;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -167,6 +168,7 @@ class CityAudioSystem {
     this.reflections.connect(this.reverb).connect(this.reflectionFilter).connect(this.mix);
     this.wind = createWindVoice(context, this.resources, this.mix);
     this.rain = createRainVoice(context, this.mix);
+    this.engine = createEngineVoice(context, this.mix);
     context.onstatechange = () => this.onStateChange();
   }
 
@@ -319,7 +321,13 @@ class CityAudioSystem {
     Object.assign(this.windParams, { speed: Math.min(sources.motion, 50), altitude: position.y, traffic: 0, night: night ? 1 : 0, enclosure });
     this.wind.update(this.windParams, now);
     this.rain.update(rain, enclosure, now);
+    this.engine.update(sources.drive, now);
     this.updatePigeons(now);
+  }
+
+  splash() {
+    if (!this.ready || !this.enabled || this.context?.state !== 'running') return;
+    this.engine?.splash(this.context.currentTime);
   }
 
   dispose() {
@@ -330,6 +338,7 @@ class CityAudioSystem {
     this.reset();
     this.wind?.dispose(true);
     this.rain?.dispose();
+    this.engine?.dispose();
     this.disposeCoo();
     for (const node of [this.mix, this.compressor, this.master, this.reflections, this.reverb, this.reflectionFilter]) node?.disconnect();
     if (this.context) {

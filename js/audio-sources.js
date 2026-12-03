@@ -5,13 +5,17 @@ class CityAudioSources {
   constructor({ controllerManager }) {
     this.controllers = controllerManager;
     this.people = [{}];
-    this.snapshot = { people: [], motion: 0 };
+    this.snapshot = { people: [], motion: 0, drive: null };
   }
 
   collect(listenerPosition) {
     const player = this.controllers.getPlayer();
     this.snapshot.people.length = 0;
-    this.snapshot.motion = player.rig.speed;
+    const drive = this.controllers.getDriveState ? this.controllers.getDriveState() : null;
+    this.snapshot.drive = drive;
+    // Behind the wheel the wind follows the car and the hidden walker makes no footsteps.
+    this.snapshot.motion = drive ? drive.speed : player.rig.speed;
+    if (drive) return this.snapshot;
     const { x, y, z } = player.position;
     const dx = x - listenerPosition.x, dy = y - listenerPosition.y, dz = z - listenerPosition.z;
     if (!Number.isFinite(dx + dy + dz) || dx * dx + dy * dy + dz * dz > PEOPLE_RANGE * PEOPLE_RANGE) return this.snapshot;

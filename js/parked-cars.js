@@ -69,12 +69,43 @@ function buildParkedCars(scene, { streets, colliders, trees, carve, junctions })
   const group = new THREE.Group();
   group.name = 'AlmadaParkedCars';
   const carColliders = [];
+  const fleet = [];
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const one = new THREE.Vector3(1, 1, 1);
+  const zero = new THREE.Vector3(0, 0, 0);
   const color = new THREE.Color();
+
+  const poseMatrix = (body, x, z, heading, out) => {
+    const sin = Math.sin(heading), cos = Math.cos(heading);
+    const axle = body.halfLength * 0.72;
+    const front = groundHeight(x + sin * axle, z + cos * axle);
+    const rear = groundHeight(x - sin * axle, z - cos * axle);
+    const y = (front + rear) / 2;
+    euler.set(-Math.atan2(front - rear, axle * 2), heading, 0);
+    quaternion.setFromEuler(euler);
+    position.set(x, y, z);
+    out.compose(position, quaternion, one);
+    return y;
+  };
+
+  const shapeCollider = (collider, body, x, z, heading, y) => {
+    const sin = Math.sin(heading), cos = Math.cos(heading);
+    const hl = body.halfLength + 0.08, hw = body.halfWidth + 0.06;
+    const corners = [[hl, hw], [hl, -hw], [-hl, -hw], [-hl, hw]].map(([a, b]) => ({
+      x: x + sin * a + cos * b,
+      z: z + cos * a - sin * b
+    }));
+    collider.minX = Math.min(...corners.map((c) => c.x));
+    collider.maxX = Math.max(...corners.map((c) => c.x));
+    collider.minZ = Math.min(...corners.map((c) => c.z));
+    collider.maxZ = Math.max(...corners.map((c) => c.z));
+    collider.minY = y - 0.5;
+    collider.maxY = y + body.height;
+    collider.polygon.outer = corners;
+  };
 
   bodies.forEach((body, bodyIndex) => {
     const list = byBody[bodyIndex];
@@ -90,41 +121,87 @@ function buildParkedCars(scene, { streets, colliders, trees, carve, junctions })
       mesh.name = `ParkedCar-${body.name}`;
       mesh.castShadow = part.castShadow;
       mesh.receiveShadow = true;
+      mesh.userData.noShadowStandIn = true;
       if (part.painted) mesh.setColorAt(0, color.setHex(0xffffff));
       return mesh;
     });
 
     list.forEach((spot, i) => {
-      const sin = Math.sin(spot.heading), cos = Math.cos(spot.heading);
-      const axle = body.halfLength * 0.72;
-      const front = groundHeight(spot.x + sin * axle, spot.z + cos * axle);
-      const rear = groundHeight(spot.x - sin * axle, spot.z - cos * axle);
-      const y = (front + rear) / 2;
-      euler.set(-Math.atan2(front - rear, axle * 2), spot.heading, 0);
-      quaternion.setFromEuler(euler);
-      position.set(spot.x, y, spot.z);
-      matrix.compose(position, quaternion, one);
+      const y = poseMatrix(body, spot.x, spot.z, spot.heading, matrix);
       meshes.forEach((mesh) => mesh.setMatrixAt(i, matrix));
-      meshes[0].setColorAt(i, color.setHex(pickCarColor(prand(spot.x, spot.z, 59))));
+      const colorHex = pickCarColor(prand(spot.x, spot.z, 59));
+      meshes[0].setColorAt(i, color.setHex(colorHex));
 
-      const hl = body.halfLength + 0.08, hw = body.halfWidth + 0.06;
-      const corners = [[hl, hw], [hl, -hw], [-hl, -hw], [-hl, hw]].map(([a, b]) => ({
-        x: spot.x + sin * a + cos * b,
-        z: spot.z + cos * a - sin * b
-      }));
-      carColliders.push({
-        minX: Math.min(...corners.map((c) => c.x)), maxX: Math.max(...corners.map((c) => c.x)),
-        minZ: Math.min(...corners.map((c) => c.z)), maxZ: Math.max(...corners.map((c) => c.z)),
-        minY: y - 0.5, maxY: y + body.height,
-        polygon: { outer: corners, holes: [] }
+      const collider = { polygon: { outer: [], holes: [] }, disabled: false };
+      shapeCollider(collider, body, spot.x, spot.z, spot.heading, y);
+      carColliders.push(collider);
+      fleet.push({
+        x: spot.x, z: spot.z, heading: spot.heading,
+        homeX: spot.x, homeZ: spot.z,
+        body: bodyIndex, colorHex, collider, meshes, instance: i, taken: false
       });
     });
     meshes.forEach((mesh) => group.add(mesh));
   });
 
   scene.add(group);
+
+  // Scene culling (scene-culling.js) replaces these instanced meshes with spatial chunks after
+  // start-up; an instance edit follows its id into the chunk that carries it.
+  const setInstanceMatrix = (mesh, index, m) => {
+    const chunks = mesh.userData.chunks;
+    const target = chunks ? chunks.find((chunk) => chunk.userData.sourceIds.includes(index)) : mesh;
+    if (!target) return;
+    const local = chunks ? target.userData.sourceIds.indexOf(index) : index;
+    target.setMatrixAt(local, m);
+    target.instanceMatrix.needsUpdate = true;
+  };
+
+  function takeSpot(spot) {
+    if (spot.taken) return null;
+    spot.taken = true;
+    spot.collider.disabled = true;
+    matrix.compose(zero, quaternion.identity(), zero);
+    for (const mesh of spot.meshes) setInstanceMatrix(mesh, spot.instance, matrix);
+    return { body: bodies[spot.body], colorHex: spot.colorHex };
+  }
+
+  function releaseSpot(spot, x, z, heading) {
+    if (!spot.taken) return;
+    spot.taken = false;
+    spot.x = x;
+    spot.z = z;
+    spot.heading = heading;
+    const y = poseMatrix(bodies[spot.body], x, z, heading, matrix);
+    for (const mesh of spot.meshes) setInstanceMatrix(mesh, spot.instance, matrix);
+    shapeCollider(spot.collider, bodies[spot.body], x, z, heading, y);
+    spot.collider.disabled = false;
+  }
+
+  function nearestSpot(x, z, range) {
+    let best = null, bestDistance = range;
+    for (const spot of fleet) {
+      if (spot.taken) continue;
+      const dx = spot.x - x, dz = spot.z - z;
+      if (Math.abs(dx) > bestDistance || Math.abs(dz) > bestDistance) continue;
+      const d = Math.hypot(dx, dz);
+      if (d < bestDistance) { best = spot; bestDistance = d; }
+    }
+    return best;
+  }
+
+  // Cars left away from their kerb: AI traffic must brake for these (traffic.js), since only
+  // original spots were carved out of the lane plan.
+  function displacedSpots(out) {
+    for (const spot of fleet) {
+      if (spot.taken || (Math.abs(spot.x - spot.homeX) < 2 && Math.abs(spot.z - spot.homeZ) < 2)) continue;
+      out.push({ x: spot.x, z: spot.z, halfLength: bodies[spot.body].halfLength });
+    }
+    return out;
+  }
+
   console.info(`[parked] ${spots.length} parked cars`);
-  return { group, colliders: carColliders, count: spots.length };
+  return { group, colliders: carColliders, count: spots.length, bodies, nearestSpot, takeSpot, releaseSpot, displacedSpots };
 }
 
 export { buildParkedCars, MAX_PARKED };

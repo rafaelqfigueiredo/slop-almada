@@ -32,7 +32,8 @@ function keyboardHarness() {
       './tsl-materials.js': {},
       './pedestrians.js': {},
       './building-collision.js': polygonCollision,
-      './terrain.js': { groundHeight: () => 0, isWalkable: () => true }
+      './terrain.js': { groundHeight: () => 0, isWalkable: () => true, isDrivable: () => true, isWater: () => false },
+      './player-car.js': {}
     }
   });
   // Exercise the production event handlers without constructing the scene's 3D models.

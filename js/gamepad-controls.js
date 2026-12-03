@@ -140,6 +140,7 @@ class GamepadControls {
     this.controller.setGamepadInput('left', Math.max(0, -movement.x));
     this.controller.setGamepadInput('right', Math.max(0, movement.x));
     this.controller.setGamepadInput('up', Number(Boolean(held(0))));
+    this.controller.setGamepadInput('enter', Number(Boolean(held(2))));
     const zoom = Number(Boolean(held(13))) - Number(Boolean(held(12)));
     this.camera.applyGamepadInput(look.x, look.y, zoom, Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0);
   }

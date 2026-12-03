@@ -46,6 +46,21 @@ test('slopes too steep to climb are not walkable', () => {
   assert.ok(terrain.groundSlope(4, 0) < terrain.MAX_WALKABLE_SLOPE);
 });
 
+test('cars may not drive into the water or up a stair flight, but steep land stays open', () => {
+  const stairs = loadModule(readFileSync(join(__dirname, '../js/terrain.js'), 'utf8'), {
+    imports: {
+      './terrain-geodata.js': { TERRAIN_GRID: { cols, rows, step, minX: -12, minZ: -12, heights } },
+      './street-geodata.js': { STREETS: [] },
+      './terrain-conditioning.js': { conditionStreets: (grid) => grid.heights },
+      './stairs.js': { createStairIndex: () => ({ contains: (x, z) => x > 2 && x < 8 && z > -2 && z < 2 }) }
+    }
+  });
+  assert.equal(stairs.isDrivable(-12, -4), false, 'the water column is a wall');
+  assert.equal(stairs.isDrivable(4, 0), false, 'the stair flight is a wall');
+  assert.equal(stairs.isDrivable(4, 8), true, 'the hill beside it stays drivable');
+  assert.equal(terrain.isWalkable(4, 0), true, 'walkers are unaffected');
+});
+
 test('buildings stand on the lowest ground of their outline', () => {
   const outline = [{ x: 4, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 6 }, { x: 4, z: 6 }];
   const lowest = terrain.lowestGroundUnder([{ outer: outline, holes: [] }]);

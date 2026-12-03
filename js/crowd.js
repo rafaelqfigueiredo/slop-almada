@@ -33,7 +33,7 @@ const TAU = Math.PI * 2;
 const wrap = (a) => a - Math.round(a / TAU) * TAU;
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic }) {
+function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalkable, shops, places, tram, traffic, playerVehicle = null }) {
   const network = buildWalkNetwork(streets);
   const field = createClearanceField(colliders);
   const shopIndex = createSpatialIndex(shops.map(([x, z]) => ({ x, z })), 30);
@@ -201,6 +201,9 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   function buildVehicleBoxes() {
     state.boxes.length = 0;
     if (traffic) traffic.collectBoxes(state.boxes);
+    // The player's own car clears the crowd ahead of it; its urgency makes them dive, not stroll.
+    const driven = playerVehicle && playerVehicle();
+    if (driven) state.boxes.push(driven);
     if (!tram) return;
     for (const t of tram.trams) {
       if (t.runner.hidden) continue;
@@ -229,7 +232,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
     if (!hit) return;
     const { box, across } = hit;
     const side = across >= 0 ? 1 : -1;
-    const step = 3.2 * dt;
+    const step = (3.2 + (box.urgency || 0)) * dt;
     walker.x += box.fz * side * step;
     walker.z -= box.fx * side * step;
   }
@@ -338,7 +341,7 @@ function createCrowd(scene, { streets, colliders, groundHeight, isWater, isWalka
   function update(dt, time, camera, playerState, presetId) {
     player.x = playerState.position.x;
     player.z = playerState.position.z;
-    player.speed = playerState.speed || 0;
+    player.speed = Math.abs(playerState.speed || 0);
     state.targetTime = timeDensity(presetId);
     state.time += (state.targetTime - state.time) * Math.min(1, dt * POPULATION_EASE);
     forwardOf(camera, cameraForward);

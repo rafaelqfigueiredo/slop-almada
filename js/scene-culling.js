@@ -116,9 +116,13 @@ function chunkInstancedMesh(mesh, cell) {
       chunk.instanceColor = new THREE.InstancedBufferAttribute(arr, 3);
     }
     copyObjectState(chunk, mesh);
+    chunk.userData.sourceIds = ids;
     chunk.computeBoundingSphere();
     chunks.push(chunk);
   }
+  // Callers that keep editing single instances (parked-cars.js) follow their instance through
+  // this map after the original mesh leaves the scene.
+  mesh.userData.chunks = chunks;
   return chunks;
 }
 
@@ -236,6 +240,9 @@ function setupSceneCulling(scene, roots, shadow = null) {
       root.traverse((o) => {
         if (!o.castShadow || !isStaticMesh(o) || !proxyableMaterial(o.material)) return;
         if (o.isInstancedMesh && o.count !== o.instanceMatrix.count) return;
+        // A position-only stand-in bakes the matrices: meshes whose instances still move (a
+        // parked car being driven away) must keep casting from their live instance buffer.
+        if (o.userData.noShadowStandIn) return;
         // Opt-ins (userData.shadowStandIn: true, or a coarser BufferGeometry to cast with): pre-chunked casters
         // (building-footprints.js) are big together, but each chunk falls under the size limits; and thin props
         // (street-details.js) cast the same shadow with far fewer triangles
@@ -339,8 +346,9 @@ function setupSceneCulling(scene, roots, shadow = null) {
 
   // Preserve the shadow stand-ins above before splitting their visible geometry.
   // These large objects stay visible at any distance and need no per-frame distance checks.
+  // Meshes that refused a stand-in keep casting from their chunks' live instance buffers.
   for (const mesh of largeMeshes) {
-    if (!mesh.castShadow) replaceWithChunks(mesh, STATIC_CELL);
+    if (!mesh.castShadow || mesh.userData.noShadowStandIn) replaceWithChunks(mesh, STATIC_CELL);
   }
 
   state.culled = culled;

@@ -1,23 +1,35 @@
 import * as THREE from 'three/webgpu';
 import { WORLD_BOUNDS, SPAWN, isTypingInField } from './world-config.js';
-import { createContactShadowMaterial } from './tsl-materials.js';
+import { createContactShadowMaterial, cityUniforms } from './tsl-materials.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { polygonContact } from './building-collision.js';
-import { groundHeight, isWalkable } from './terrain.js';
+import { groundHeight, isWalkable, isDrivable, isWater } from './terrain.js';
+import { createPlayerCar, dressPlayerCar, updatePlayerCar } from './player-car.js';
 
-// The player on foot: keyboard, touch and gamepad input, movement, jumping and collision with the buildings.
+// The player on foot and behind the wheel: keyboard, touch and gamepad input, walking,
+// jumping, entering and driving any parked car, and collision with the buildings.
 
 const PLAYER_RADIUS = 0.48;
 const PLAYER_HEIGHT = 1.9;
+const CAR_HEIGHT = 1.5;
+const ENTER_RANGE = 3.6;
 const walkingGround = (_owner, x, z) => groundHeight(x, z);
 
 const circleBody = { car: false, radius: 0 };
 
 function buildingContact(c, x, y, z, radius, contact) {
+  if (c.disabled) return false;
   if (y >= c.maxY || y + PLAYER_HEIGHT <= (c.minY ?? 0)) return false;
   if (x + radius <= c.minX || x - radius >= c.maxX || z + radius <= c.minZ || z - radius >= c.maxZ) return false;
   circleBody.radius = radius;
   return polygonContact(c.polygon, x, z, circleBody, contact);
+}
+
+function carContact(c, x, y, z, body, extX, extZ, contact) {
+  if (c.disabled) return false;
+  if (y >= c.maxY || y + CAR_HEIGHT <= (c.minY ?? 0)) return false;
+  if (x + extX <= c.minX || x - extX >= c.maxX || z + extZ <= c.minZ || z - extZ >= c.maxZ) return false;
+  return polygonContact(c.polygon, x, z, body, contact);
 }
 
 class PlayerController {
@@ -27,7 +39,7 @@ class PlayerController {
     this.movingObstacles = [];
     this._colliderCells = null;
 
-    this.keys = { forward: false, backward: false, left: false, right: false, up: false };
+    this.keys = { forward: false, backward: false, left: false, right: false, up: false, enter: false };
     this.player = this.createPlayer();
     this.player.mesh.traverse((child) => {
       if (child.isMesh && !child.material?.isMeshBasicNodeMaterial && !child.material?.transparent) {
@@ -36,8 +48,30 @@ class PlayerController {
       }
     });
 
+    this.mode = 'walk';
+    this.car = createPlayerCar(scene);
+    this.driving = null;
+    this.activeSpot = null;
+    this.nearSpot = null;
+    this._enterHeld = false;
+    this._crashCooldown = 0;
+    this._carEnv = {
+      groundHeight,
+      isDrivable,
+      isWater,
+      resolveStatic: (car) => this.resolveCarStatic(car),
+      resolveMoving: (car) => this.resolveCarMoving(car),
+      onEvent: (kind, value) => this.driving?.onEvent?.(kind, value, this.car)
+    };
+
     this.bindKeyboard();
     this.teleportTo(SPAWN.x, SPAWN.z, SPAWN.heading);
+  }
+
+  // Wires the world the car interacts with (main.js): the parked-car fleet it borrows from and
+  // the feedback hooks for sound, toasts and the HUD.
+  setDriving({ parkedCars, onEvent, onModeChange }) {
+    this.driving = { parkedCars, onEvent, onModeChange };
   }
 
   bindKeyboard() {
@@ -46,7 +80,8 @@ class PlayerController {
       backward: ['KeyS', 'ArrowDown'],
       left: ['KeyA', 'ArrowLeft'],
       right: ['KeyD', 'ArrowRight'],
-      up: ['Space', 'KeyE']
+      up: ['Space', 'KeyE'],
+      enter: ['KeyF']
     };
     const actionsByCode = new Map(Object.entries(bindings).flatMap(([action, codes]) => codes.map((code) => [code, action])));
     this._pressedCodes = new Set();
@@ -116,6 +151,23 @@ class PlayerController {
     return this.player;
   }
 
+  getActiveEntity() {
+    return this.mode === 'drive' ? this.car : this.player;
+  }
+
+  // What the engine and tyre audio follows (audio-sources.js); null while on foot.
+  getDriveState() {
+    if (this.mode !== 'drive') return null;
+    const car = this.car;
+    const state = this._driveState ??= { speed: 0, throttle: 0, slip: 0, airborne: false, sinking: false };
+    state.speed = Math.abs(car.speed);
+    state.throttle = Math.abs(car.throttle);
+    state.slip = car.slip;
+    state.airborne = !car.grounded;
+    state.sinking = car.sinkTimer > 0;
+    return state;
+  }
+
   createPlayer() {
     const root = new THREE.Group();
     root.name = 'Player';
@@ -152,6 +204,7 @@ class PlayerController {
   }
 
   teleportTo(x, z, heading = Math.PI) {
+    if (this.mode === 'drive') this.abandonCar();
     const p = this.player;
     this.resetInput();
     const destination = this.findClearPosition(x, z);
@@ -276,6 +329,219 @@ class PlayerController {
     }
   }
 
+  enterCar(spot) {
+    const taken = this.driving.parkedCars.takeSpot(spot);
+    if (!taken) return false;
+    this.activeSpot = spot;
+    const car = this.car;
+    dressPlayerCar(car, spot.body, spot.colorHex);
+    car.position.set(spot.x, groundHeight(spot.x, spot.z), spot.z);
+    car.heading = spot.heading;
+    car.speed = car.vx = car.vz = car.angularVel = car.steerAngle = car.verticalVel = 0;
+    car.pitchVel = car.rollVel = car.heaveY = car.heaveVel = 0;
+    car.basePitch = car.baseRoll = 0;
+    car.chassisPivot.rotation.x = car.chassisPivot.rotation.z = 0;
+    car.groundY = car.position.y;
+    car.grounded = true;
+    car.sinkTimer = 0;
+    car.airTime = 0;
+    car.lastDryX = spot.x;
+    car.lastDryZ = spot.z;
+    car.mesh.visible = true;
+    this.poseCar();
+
+    const p = this.player;
+    p.mesh.visible = false;
+    p.rig.placed = false;
+    p.crowd.begin();
+    p.crowd.end();
+
+    this.mode = 'drive';
+    this.nearSpot = null;
+    this.driving.onModeChange?.('drive');
+    return true;
+  }
+
+  // Steps out beside the car and leaves it resting where it stands, back in the parked fleet.
+  exitCar() {
+    const car = this.car;
+    if (!car.grounded || car.sinkTimer > 0) return false;
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const side = car.body.halfWidth + 0.85;
+    const ends = car.body.halfLength + 1.1;
+    this.driving.parkedCars.releaseSpot(this.activeSpot, car.position.x, car.position.z, car.heading);
+    this._colliderCells = null;
+    const candidates = [
+      [car.position.x - cos * side, car.position.z + sin * side],
+      [car.position.x + cos * side, car.position.z - sin * side],
+      [car.position.x - sin * ends, car.position.z - cos * ends],
+      [car.position.x + sin * ends, car.position.z + cos * ends]
+    ];
+    const clear = candidates.find(([x, z]) => this.isClear(x, z));
+    if (!clear) {
+      this.driving.parkedCars.takeSpot(this.activeSpot);
+      this._colliderCells = null;
+      this.driving.onEvent?.('blocked-exit', 0, car);
+      return false;
+    }
+    this.activeSpot = null;
+    car.mesh.visible = false;
+
+    const p = this.player;
+    p.position.set(clear[0], groundHeight(clear[0], clear[1]), clear[1]);
+    p.heading = car.heading;
+    p.speed = 0;
+    p.verticalVel = 0;
+    p.jumping = false;
+    p.jumpPrep = 0;
+    p.mesh.visible = true;
+    p.mesh.position.copy(p.position);
+    p.mesh.rotation.y = p.heading;
+    p.rig.reset(p.position.x, p.position.z, p.heading, walkingGround, this);
+    p.crowd.begin();
+    p.crowd.add(p.rig, 0);
+    p.crowd.end();
+
+    this.mode = 'walk';
+    this.driving.onModeChange?.('walk');
+    return true;
+  }
+
+  // Map travel while driving: the car stays behind, resting where it was left.
+  abandonCar() {
+    const car = this.car;
+    if (this.activeSpot) {
+      this.driving.parkedCars.releaseSpot(this.activeSpot, car.lastDryX, car.lastDryZ, car.heading);
+      this._colliderCells = null;
+      this.activeSpot = null;
+    }
+    car.mesh.visible = false;
+    this.player.mesh.visible = true;
+    this.mode = 'walk';
+    this.driving?.onModeChange?.('walk');
+  }
+
+  // Oriented-box push out of the static world, ported from the upstream taxi: bounce off walls,
+  // spin on glancing hits, nose-dip and heave on impact.
+  resolveCarStatic(car) {
+    const pos = car.position;
+    const clampedX = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, pos.x));
+    const clampedZ = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, pos.z));
+    if (clampedX !== pos.x || clampedZ !== pos.z) {
+      pos.x = clampedX;
+      pos.z = clampedZ;
+      car.speed *= 0.4;
+    }
+
+    const sinH = Math.sin(car.heading), cosH = Math.cos(car.heading);
+    const body = this._carBody ??= { car: true, hx: 0, hz: 0, sin: 0, cos: 0 };
+    body.hx = car.body.halfWidth;
+    body.hz = car.body.halfLength;
+    body.sin = sinH;
+    body.cos = cosH;
+    const extX = Math.abs(cosH) * body.hx + Math.abs(sinH) * body.hz;
+    const extZ = Math.abs(sinH) * body.hx + Math.abs(cosH) * body.hz;
+    const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
+
+    const reach = Math.max(extX, extZ) + 6;
+    let gx = pos.x;
+    let gz = pos.z;
+    let near = this.nearColliders(gx, gz, reach);
+    for (let i = 0; i < near.length; i++) {
+      const c = near[i];
+      if (!carContact(c, pos.x, pos.y, pos.z, body, extX, extZ, contact)) continue;
+      const { nx, nz, depth } = contact;
+      pos.x += nx * depth;
+      pos.z += nz * depth;
+
+      const totalVx = sinH * car.speed + car.vx;
+      const totalVz = cosH * car.speed + car.vz;
+      const vn = -(totalVx * nx + totalVz * nz);
+      if (vn > 0.5) {
+        const headOn = Math.abs(sinH * nx + cosH * nz);
+        const sideDot = cosH * nx - sinH * nz;
+        car.vx += nx * vn * 0.42;
+        car.vz += nz * vn * 0.42;
+        if (headOn > 0.72) {
+          car.speed = -car.speed * 0.25;
+        } else {
+          car.speed *= 1.0 - 0.62 * headOn;
+          car.angularVel += sideDot * (sinH * nx + cosH * nz >= 0 ? -1 : 1) * Math.min(3.2, vn * 0.22);
+        }
+        car.pitchVel += (sinH * nx + cosH * nz) * Math.min(14.0, vn) * 0.16;
+        car.rollVel -= sideDot * Math.min(14.0, vn) * 0.22;
+        car.heaveVel += Math.min(1.4, vn * 0.11);
+        if (vn > 2.2 && this._crashCooldown <= 0) {
+          this._crashCooldown = 0.25;
+          this.driving?.onEvent?.('crash', vn, car);
+        }
+      }
+
+      if (Math.abs(pos.x - gx) > 5 || Math.abs(pos.z - gz) > 5) {
+        gx = pos.x;
+        gz = pos.z;
+        const order = c._order;
+        near = this.nearColliders(gx, gz, reach);
+        i = -1;
+        while (i + 1 < near.length && near[i + 1]._order <= order) i++;
+      }
+    }
+  }
+
+  // Soft bounces off the AI traffic and the tram: three probe circles along the car's axis
+  // push it out, the closing speed turns into a bounce and a spin, never a stop.
+  resolveCarMoving(car) {
+    if (!this.movingObstacles.length) return;
+    const pos = car.position;
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const radius = car.body.halfWidth + 0.15;
+    const probe = this._movingProbe ??= new THREE.Vector3();
+    for (const along of [0.7, 0, -0.7]) {
+      const ox = sin * along * car.body.halfLength;
+      const oz = cos * along * car.body.halfLength;
+      probe.set(pos.x + ox, pos.y + 0.6, pos.z + oz);
+      let moved = false;
+      for (const obstacle of this.movingObstacles) {
+        if (obstacle.resolveCollision(probe, radius)) moved = true;
+      }
+      if (!moved) continue;
+      const dx = probe.x - (pos.x + ox), dz = probe.z - (pos.z + oz);
+      const depth = Math.hypot(dx, dz);
+      if (depth < 1e-6) continue;
+      const nx = dx / depth, nz = dz / depth;
+      pos.x += dx;
+      pos.z += dz;
+      const totalVx = sin * car.speed + car.vx;
+      const totalVz = cos * car.speed + car.vz;
+      const vn = -(totalVx * nx + totalVz * nz);
+      if (vn > 0.3) {
+        car.vx += nx * vn * 0.9;
+        car.vz += nz * vn * 0.9;
+        car.speed *= 0.82;
+        car.angularVel += (sin * nz - cos * nx) * -Math.sign(along || 1) * Math.min(2.0, vn * 0.18);
+        car.heaveVel += Math.min(1.2, vn * 0.1);
+        if (vn > 1.5 && this._crashCooldown <= 0) {
+          this._crashCooldown = 0.25;
+          this.driving?.onEvent?.('crash', vn, car);
+        }
+      }
+    }
+  }
+
+  poseCar() {
+    const car = this.car;
+    car.mesh.position.copy(car.position);
+    car.mesh.rotation.set(car.basePitch, car.heading, car.baseRoll);
+    const air = Math.max(0, car.position.y - car.groundY);
+    car.shadow.position.y = car.groundY - car.position.y + 0.03;
+    const fade = Math.max(0.4, 1 - air * 0.2);
+    car.shadow.scale.set(car.body.halfWidth * 2.3 * fade, car.body.halfLength * 2.15 * fade, 1);
+    // Low beams fade in with the city's interior glow (dusk and night), as the traffic lamps do.
+    const glow = cityUniforms?.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0;
+    const beam = Math.max(0, Math.min(1.28, (glow - 0.6) * 1.45));
+    for (const spot of car.headlights) spot.intensity = 700 * beam;
+  }
+
   layShadowOnGround() {
     const p = this.player, x = p.position.x, z = p.position.z;
     const gx = (groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z)) / 1;
@@ -303,11 +569,27 @@ class PlayerController {
   }
 
   update(dt) {
+    const enterEdge = !!this.keys.enter && !this._enterHeld;
+    this._enterHeld = !!this.keys.enter;
+    this._crashCooldown = Math.max(0, this._crashCooldown - dt);
+
+    if (this.mode === 'drive') {
+      updatePlayerCar(this.car, this.keys, dt, this._carEnv);
+      this.poseCar();
+      if (enterEdge) this.exitCar();
+      return;
+    }
+
     this.updatePlayer(dt);
     const p = this.player;
     p.mesh.position.copy(p.position);
     p.mesh.rotation.y = p.heading;
     this.poseCharacter(dt);
+
+    this.nearSpot = this.driving
+      ? this.driving.parkedCars.nearestSpot(p.position.x, p.position.z, ENTER_RANGE)
+      : null;
+    if (enterEdge && this.nearSpot) this.enterCar(this.nearSpot);
   }
 
   updatePlayer(dt) {
