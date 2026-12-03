@@ -336,7 +336,7 @@ async function initApp() {
   const CONTROL_HINTS = {
     walk: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit'], [['M'], 'Map'], [['T'], 'Travel']],
     nearCar: [[['F'], 'Take the car'], [['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['M'], 'Map']],
-    drive: [[['W', 'S'], 'Throttle / Brake'], [['A', 'D'], 'Steer'], [['Space'], 'Handbrake'], [['F'], 'Get out'], [['Drag'], 'Orbit'], [['M'], 'Map']]
+    drive: [[['W', 'S'], 'Throttle / Brake'], [['A', 'D'], 'Steer'], [['Space'], 'Handbrake'], [['F'], 'Get out'], [['R'], 'Back on the road'], [['M'], 'Map']]
   };
   const touchEnterBtn = document.getElementById('touch-enter');
   const touchUpBtn = document.getElementById('touch-up');
@@ -604,6 +604,9 @@ async function initApp() {
       case 'KeyG':
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) honk();
         break;
+      case 'KeyR':
+        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && loadingDone()) recoverCar();
+        break;
       case 'KeyJ':
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && loadingDone()) toggleTaxi();
         break;
@@ -683,6 +686,17 @@ async function initApp() {
     if (!driving() || !loadingDone()) return;
     const car = controllerManager.car;
     audioSystem.emit('horn', { x: car.position.x, y: car.position.y + 0.8, z: car.position.z, seed: 3.1, id: car }, { range: 80, intensity: 1 });
+  }
+
+  // Stuck on a kerb, a step or upside down in a corner: back onto the nearest lane, facing the
+  // way the car pointed.
+  function recoverCar() {
+    if (!driving()) return;
+    const car = controllerManager.car;
+    const lane = snapToLane(car.position.x, car.position.z);
+    if (!lane) return;
+    const heading = Math.cos(lane.heading - car.heading) >= 0 ? lane.heading : lane.heading + Math.PI;
+    controllerManager.placeCar(lane.x, lane.z, heading);
   }
 
   function toggleTaxi() {

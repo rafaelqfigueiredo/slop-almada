@@ -9,16 +9,17 @@ import { createContactShadowMaterial } from './tsl-materials.js';
 // while grounded. The mesh wears whichever parked car the player took (parked-cars.js).
 
 const CAR_DRIVE = {
-  // About 86 km/h flat out: quick off the line, but a top speed the narrow, steep streets can hold.
-  speed: 24, reverseSpeed: 8, acceleration: 9,
+  // About 79 km/h flat out: quick off the line, but a top speed the narrow, steep streets can hold.
+  speed: 22, reverseSpeed: 8, acceleration: 9,
   powerSpeed: 13, // Above ~47 km/h, engine power limits acceleration.
   rolling: 0.22, drag: 0.0011, coast: 0.8, brake: 11,
-  wheelbase: 2.6, grip: 10.5, cornering: 13, // Wheelbase (m), tire and steering acceleration limits (m/s²).
+  wheelbase: 2.6, grip: 12.5, cornering: 14, // Wheelbase (m), tire and steering acceleration limits (m/s²).
   gravity: 9.81,
   gradeScale: 0.65, // Share of the real slope's pull along the heading: hills slow and help, without runaways.
   stickGravity: 22, // Downforce while the wheels touch: only a real crest at speed launches the car.
   steerIn: 3.2, steerOut: 9, // Rates (1/s) the steering input eases toward lock and back to centre.
-  tireRecovery: 9, // Rate (1/s) the tyres cancel a sideways slide, within the grip limit.
+  tireRecovery: 11, // Rate (1/s) the tyres cancel a sideways slide, within the grip limit.
+  yawSettle: 9, // Rate (1/s) the car stops rotating once the steering is centred (5 while steering).
   airControl: 0.9, // Yaw authority in the air (rad/s² per unit steer), for styling jumps.
   handbrakeGripLoss: 0.78,
   handbrakeBrake: 5.5,
@@ -253,6 +254,8 @@ function updatePlayerCar(car, keys, dt, env) {
   const step = dt / steps;
   const steerResponse = 1 - Math.exp(-10 * step);
   const yawResponse = 1 - Math.exp(-5 * step);
+  // Hands off the wheel and off the handbrake: the car settles its rotation quickly, so it holds a line.
+  const settleResponse = 1 - Math.exp(-D.yawSettle * step);
   const tireResponse = 1 - Math.exp(-D.tireRecovery * step);
   // Keys are all-or-nothing: ease toward lock and spring back faster, so a tap is a small correction.
   const steerTarget = steerInput;
@@ -297,7 +300,8 @@ function updatePlayerCar(car, keys, dt, env) {
       const targetYaw = Math.max(-yawLimit, Math.min(yawLimit, speed * Math.tan(car.steerAngle) / D.wheelbase));
       // Collision spin remains part of the yaw velocity; the tires gradually regain control.
       const yawStep = steeringGrip * 0.65 * step;
-      car.angularVel += Math.max(-yawStep, Math.min(yawStep, (targetYaw - car.angularVel) * yawResponse));
+      const response = !steerInput && !handbrake ? settleResponse : yawResponse;
+      car.angularVel += Math.max(-yawStep, Math.min(yawStep, (targetYaw - car.angularVel) * response));
     } else {
       car.angularVel += (car.steerInput * D.airControl - car.angularVel * 0.4) * step;
     }

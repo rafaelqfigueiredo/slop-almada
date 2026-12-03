@@ -500,13 +500,14 @@ class PlayerController {
       if (vn > 0.5) {
         const headOn = Math.abs(sinH * nx + cosH * nz);
         const sideDot = cosH * nx - sinH * nz;
-        car.vx += nx * vn * 0.42;
-        car.vz += nz * vn * 0.42;
+        car.vx += nx * vn * 0.3;
+        car.vz += nz * vn * 0.3;
         if (headOn > 0.72) {
           car.speed = -car.speed * 0.25;
         } else {
-          car.speed *= 1.0 - 0.62 * headOn;
-          car.angularVel += sideDot * (sinH * nx + cosH * nz >= 0 ? -1 : 1) * Math.min(3.2, vn * 0.22);
+          // Glancing: scrape along the wall, turning the nose a little toward its line instead of spinning.
+          car.speed *= 1.0 - 0.45 * headOn;
+          car.angularVel += sideDot * (sinH * nx + cosH * nz >= 0 ? -1 : 1) * Math.min(1.2, vn * 0.08);
         }
         car.pitchVel += (sinH * nx + cosH * nz) * Math.min(14.0, vn) * 0.16;
         car.rollVel -= sideDot * Math.min(14.0, vn) * 0.22;
@@ -558,7 +559,7 @@ class PlayerController {
         car.vx += nx * vn * 0.9;
         car.vz += nz * vn * 0.9;
         car.speed *= 0.82;
-        car.angularVel += (sin * nz - cos * nx) * -Math.sign(along || 1) * Math.min(2.0, vn * 0.18);
+        car.angularVel += (sin * nz - cos * nx) * -Math.sign(along || 1) * Math.min(0.9, vn * 0.08);
         car.heaveVel += Math.min(1.2, vn * 0.1);
         if (vn > 1.5 && this._crashCooldown <= 0) {
           this._crashCooldown = 0.25;
