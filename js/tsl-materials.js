@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { fitName } from './name-fit.js';
-import { TOTAL_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
+import { TOTAL_ROWS, GENERIC_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
 import { createLabelAtlas } from './label-atlas.js';
 import {
   Fn,
@@ -602,6 +602,8 @@ const LABEL_LINES = TOTAL_ROWS / LABEL_COLS;
 let _storefrontSignTexture;
 
 function drawStorefrontLabel(ctx, row) {
+  // Shops with no real name behind them keep a plain fascia: only real names are written.
+  if (row < GENERIC_ROWS) return;
   const { name } = shopNameAtRow(row);
   const { w, h } = LABEL_CELL;
   ctx.fillStyle = '#fff';

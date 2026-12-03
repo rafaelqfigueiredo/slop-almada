@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { Fn, float, vec2, vec3, color, uv, attribute, texture, normalLocal, abs, fract, floor, step, smoothstep, mix, min, dot } from 'three/tsl';
 import { cityUniforms, storefrontLabel, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
 import { fitName } from './name-fit.js';
-import { TOTAL_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
+import { TOTAL_ROWS, GENERIC_ROWS, shopNameAtRow, registeredRows } from './shop-names.js';
 import { createLabelAtlas } from './label-atlas.js';
 import { AWNING_PROJECTION } from './building-details.js';
 
@@ -101,6 +101,7 @@ const BLADE_LAYOUT = { w: 112, h: 168 };
 const BLADE_LINES = TOTAL_ROWS / BLADE_COLS;
 
 function drawBladeCell(ctx, row) {
+  if (row < GENERIC_ROWS) return;
   const { blade: word } = shopNameAtRow(row);
   const cellW = BLADE_LAYOUT.w / BLADE_SCALE, cellH = BLADE_LAYOUT.h / BLADE_SCALE;
   const shrink = BLADE_CELL.w / BLADE_LAYOUT.w;
@@ -230,7 +231,8 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
       colors.setXYZ(awningCount, c.r, c.g, c.b);
       styles.setXYZW(awningCount, nameRow(a), a.stripes ? 1 : 0, a.backlit && a.lit ? 1 : 0, a.d);
       awningCount++;
-      if (a.blade) {
+      // Blade signs only for real shops: a shop with no real name gets no sign of its own.
+      if (a.blade && nameRow(a) >= GENERIC_ROWS) {
         // At one end of the shop, above the awning, sticking out from the wall (along it: -nz, nx)
         const along = a.blade * (a.d / 2 - 0.05), out = BLADE.out + BLADE.width / 2;
         dummy.position.set(x + nx * out - nz * along, a.y + BLADE.above + BLADE.height / 2, z + nz * out + nx * along);
