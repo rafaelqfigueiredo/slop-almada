@@ -60,12 +60,19 @@ function isFlight(points, groundHeight) {
   return Math.abs(groundHeight(last[0], last[1]) - groundHeight(first[0], first[1])) >= MIN_FLIGHT_RISE;
 }
 
-function createStairIndex(streets) {
+// Stair ways around (x, z). For walkers every step way counts, with a margin. For cars
+// (minRise and groundHeight given) only flights at least minRise high, without the margin: a
+// step or two, or a mapped stair way with no real rise, is something a car rolls over.
+function createStairIndex(streets, { minRise = 0, groundHeight = null, margin = WALK_MARGIN } = {}) {
   const cells = new Map();
   const key = (cx, cz) => `${cx},${cz}`;
   for (const street of streets) {
     if (!street.steps) continue;
-    const reach = street.width / 2 + WALK_MARGIN;
+    if (minRise > 0 && groundHeight) {
+      const first = street.points[0], last = street.points[street.points.length - 1];
+      if (Math.abs(groundHeight(last[0], last[1]) - groundHeight(first[0], first[1])) < minRise) continue;
+    }
+    const reach = street.width / 2 + margin;
     for (let i = 0; i < street.points.length - 1; i++) {
       const [ax, az] = street.points[i], [bx, bz] = street.points[i + 1];
       const segment = { ax, az, bx, bz, reach };

@@ -56,3 +56,18 @@ test('only ways that climb at least two risers are drawn as flights', () => {
   assert.equal(isFlight([[0, 0], [1, 0]], ground), false);
   assert.equal(isFlight([[0, 0], [10, 0]], () => 3), false);
 });
+
+test('cars are stopped only by real flights: a step or two, or a stair way with no rise, rolls under the wheels', async () => {
+  const { createStairIndex } = await import('../js/stairs.js');
+  const ground = (x) => (x > 10 ? x * 0.1 : 0); // a slope past x = 10
+  const streets = [
+    { steps: true, width: 2, points: [[0, 0], [6, 0]] }, // flat: no rise at all
+    { steps: true, width: 2, points: [[20, 0], [26, 0]] } // 2 m up to 2.6 m: a 0.6 m flight
+  ];
+  const walkers = createStairIndex(streets);
+  const cars = createStairIndex(streets, { minRise: 0.5, groundHeight: ground, margin: 0 });
+  assert.equal(walkers.contains(3, 0), true);
+  assert.equal(cars.contains(3, 0), false, 'the flat stair way is not a wall for cars');
+  assert.equal(cars.contains(23, 0), true, 'the real flight is');
+  assert.equal(cars.contains(23, 1.4), false, 'without the walking margin');
+});

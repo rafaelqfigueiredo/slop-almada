@@ -21,6 +21,9 @@ const { cols: COLS, rows: ROWS, step: STEP, minX: MIN_X, minZ: MIN_Z } = TERRAIN
 
 const surface = Float32Array.from(TERRAIN_GRID.heights, (h) => (h < SHORE_HEIGHT ? SEABED : h));
 
+// Stair flights that stop a car: three steps or more (stairs.js).
+const CAR_STAIRS = createStairIndex(STREETS, { minRise: 0.5, groundHeight, margin: 0 });
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // The triangle under (x, z): corner heights and the position inside its cell. Cells split along the diagonal from
@@ -59,10 +62,10 @@ function isWalkable(x, z) {
   return groundHeight(x, z) >= SHORE_HEIGHT + WALKABLE_MARGIN && (groundSlope(x, z) <= MAX_WALKABLE_SLOPE || STAIRS.contains(x, z));
 }
 
-// Where a car's wheels may roll: dry land that is not a stair flight. Grades are left to the
+// Where a car's wheels may roll: dry land that is not a real stair flight. Grades are left to the
 // drive physics (gravity makes the cliffs unclimbable), so only water and steps are walls.
 function isDrivable(x, z) {
-  return groundHeight(x, z) >= SHORE_HEIGHT && !STAIRS.contains(x, z);
+  return groundHeight(x, z) >= SHORE_HEIGHT && !CAR_STAIRS.contains(x, z);
 }
 
 // Where a building stands: the lowest ground under its outline, never under the water line
