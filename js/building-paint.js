@@ -1,5 +1,6 @@
 import { mulberry32 } from './random.js';
 import { FAMILY, familyOf, floorHeightOf, bayWidthOf } from './building-family.js';
+import { storeyHeight } from './building-levels.js';
 
 const STONE = 0xbfb4a7;
 const OCHRE = 0xc7a774;
@@ -141,7 +142,7 @@ function paintBuilding(b, avoid = [], family = familyOf(b), override = null) {
     accent: override?.accent ?? (azulejo ? 0xf1ebdc : accent),
     family: family,
     style: [azulejo, override?.frame ?? frame, override?.band ?? band, override?.shutters ?? shutters],
-    look: [family, floorHeightOf(family, height), bayWidthOf(family), detail]
+    look: [family, storeyHeight(b, floorHeightOf(family, height)), bayWidthOf(family), detail]
   };
 }
 

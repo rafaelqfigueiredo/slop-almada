@@ -10,6 +10,12 @@ import {
   createStorefrontMaterial
 } from './tsl-materials.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
+import { annotateLevels } from './building-levels.js';
+import { CITY } from './city-geodata.js';
+
+// Real storey counts from OpenStreetMap, where they fit the measured height.
+const LEVELLED = annotateLevels(REAL_BUILDINGS, CITY.levels);
+console.info(`[levels] ${LEVELLED} buildings with their real storey count`);
 import { lowestGroundUnder } from './terrain.js';
 import { createBuildingFootprints } from './building-footprints.js';
 import { paintBuilding } from './building-paint.js';

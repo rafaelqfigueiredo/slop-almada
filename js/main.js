@@ -40,6 +40,7 @@ import { createDriveGames } from './drive-games.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildCitySigns, facadeSpots } from './city-signs.js';
 import { planBusStops, buildBusStops } from './bus-stops.js';
+import { buildCityFeatures, planLotSpots } from './city-features.js';
 import { CITY } from './city-geodata.js';
 import { BENCHES, GREEN_AREAS } from './amenity-geodata.js';
 import { buildWalkNetwork } from './crowd-network.js';
@@ -210,8 +211,10 @@ async function initApp() {
   const signalHeads = buildSignalHeads(scene, signalPlan, roadNetwork, { groundHeight });
   console.info(`[signals] ${signalPlan.nodes.length} signalled junctions, ${signalHeads.heads.length} signal heads`);
   const junctions = roadNetwork.nodes.filter((node) => node.edges.filter((edge) => !edge.escape).length >= 3);
+  // The surface car parks OpenStreetMap maps: bays, most of them taken (city-features.js).
+  const carParks = planLotSpots(CITY.parking);
   const parkedCars = buildParkedCars(scene, {
-    streets: STREETS, colliders: cityBlocks.colliders, trees: REAL_TREES, carve: tramCorridor.carve, junctions
+    streets: STREETS, colliders: cityBlocks.colliders, trees: REAL_TREES, carve: tramCorridor.carve, junctions, lotSpots: carParks.spots
   });
   cityBlocks.colliders.push(...parkedCars.colliders);
   const furniture = buildStreetFurniture(scene, { heightAt: groundHeight });
@@ -223,6 +226,12 @@ async function initApp() {
   const busStops = buildBusStops(scene, planBusStops(CITY.busStops, SIDEWALKS.roads,
     (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && !tramCorridor.contains(x, z, r + 0.5) && stopClearance.clearance(x, z) >= r + 0.1), { groundHeight });
   cityBlocks.colliders.push(...busStops.colliders);
+  // Pitches, playgrounds, artworks and memorials, drinking fountains and car park bays (city-features.js).
+  const cityFeatures = buildCityFeatures(scene, {
+    city: CITY, groundHeight, lotBays: carParks.bays,
+    ok: (x, z, r) => isWalkable(x, z) && !SIDEWALKS.onRoad(x, z, r) && !tramCorridor.contains(x, z, r + 0.5) && stopClearance.clearance(x, z) >= r
+  });
+  cityBlocks.colliders.push(...cityFeatures.colliders);
   // Real street-name plaques, door numbers and building names (OpenStreetMap only).
   buildCitySigns(scene, { streets: STREETS, buildings: REAL_BUILDINGS, city: CITY, groundHeight });
   markInit('parked');

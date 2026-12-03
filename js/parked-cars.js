@@ -39,7 +39,7 @@ function treeIndex(trees) {
   };
 }
 
-function buildParkedCars(scene, { streets, colliders, trees, carve, junctions }) {
+function buildParkedCars(scene, { streets, colliders, trees, carve, junctions, lotSpots = [] }) {
   const field = createClearanceField(colliders);
   const nearTree = treeIndex(trees);
 
@@ -57,6 +57,8 @@ function buildParkedCars(scene, { streets, colliders, trees, carve, junctions })
   };
 
   const spots = planParkingSpots(streets, { carve, junctions, clear, maxSpots: MAX_PARKED });
+  // Cars in the car parks OpenStreetMap maps (city-features.js planLotSpots), where the bay is clear.
+  for (const spot of lotSpots) if (clear(spot.x, spot.z, spot.heading)) spots.push(spot);
 
   const bodies = createCarBodies();
   const materials = createCarMaterials({ lit: false });

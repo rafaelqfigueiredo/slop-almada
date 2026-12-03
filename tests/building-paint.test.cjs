@@ -7,7 +7,7 @@ const { loadModule } = require('./helpers/module.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 const family = loadModule(readFileSync(join(__dirname, '../js/building-family.js'), 'utf8'), { imports: { './random.js': random } });
 const { paintBuilding, PLASTERS } = loadModule(readFileSync(join(__dirname, '../js/building-paint.js'), 'utf8'), {
-  imports: { './random.js': random, './building-family.js': family }
+  imports: { './random.js': random, './building-family.js': family, './building-levels.js': { storeyHeight: (b, fallback) => (b.levels ? b.height / b.levels : fallback) } }
 });
 const { FAMILY } = family;
 const buildings = Array.from({ length: 4000 }, (_, i) => ({ cx: (i % 80) * 13.7 - 500, cz: Math.floor(i / 80) * 11.3 - 300, height: 6 + (i % 9) * 3 }));
@@ -54,4 +54,19 @@ test('the storey height divides the building into whole storeys', () => {
     assert.ok(Math.abs(b.height / floor - Math.round(b.height / floor)) < 1e-9);
     assert.ok(floor >= 2.7 && floor <= 4.2);
   }
+});
+
+test('a building with a real storey count is divided into exactly that many storeys', () => {
+  const { loadModule } = require('./helpers/module.cjs');
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'), { filename: 'building-collision.js' });
+  const { annotateLevels } = loadModule(readFileSync(join(__dirname, '../js/building-levels.js'), 'utf8'), { filename: 'building-levels.js', imports: { './building-collision.js': collision } });
+  const square = (x, height) => ({ height, minX: x, maxX: x + 10, minZ: 0, maxZ: 10, polygons: [{ outer: [{ x, z: 0 }, { x: x + 10, z: 0 }, { x: x + 10, z: 10 }, { x, z: 10 }], holes: [] }] });
+  const a = square(0, 18), b = square(50, 18);
+  assert.equal(annotateLevels([a, b], [[5, 5, 6], [55, 5, 2], [200, 5, 3]]), 1);
+  assert.equal(a.levels, 6);
+  assert.equal(b.levels, undefined, '9 m storeys are not believable: keep the guess');
+  const b2 = { ...square(0, 18), cx: 5, cz: 5, levels: 5 };
+  assert.equal(paintBuilding(b2).look[1], 18 / 5);
 });

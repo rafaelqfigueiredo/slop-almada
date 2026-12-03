@@ -7,7 +7,7 @@ const { loadModule } = require('./helpers/module.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 const family = loadModule(readFileSync(join(__dirname, '../js/building-family.js'), 'utf8'), { imports: { './random.js': random } });
 const paint = loadModule(readFileSync(join(__dirname, '../js/building-paint.js'), 'utf8'), {
-  imports: { './random.js': random, './building-family.js': family }
+  imports: { './random.js': random, './building-family.js': family, './building-levels.js': { storeyHeight: (b, fallback) => (b.levels ? b.height / b.levels : fallback) } }
 });
 const { OVERRIDES, overrideFor } = loadModule(readFileSync(join(__dirname, '../js/building-overrides.js'), 'utf8'), {
   imports: { './building-family.js': family }
